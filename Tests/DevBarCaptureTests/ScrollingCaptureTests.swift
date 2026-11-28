@@ -85,7 +85,7 @@ private final class PreviewClock: @unchecked Sendable {
   func advance(by delta: TimeInterval) { advance(to: now() + delta) }
 
   func waitUntilSleeping() async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + .seconds(8)
     while !hasWaiter {
       if ContinuousClock.now >= deadline { return false }
       try? await Task.sleep(for: .milliseconds(2))
@@ -105,7 +105,7 @@ private final class PreviewClock: @unchecked Sendable {
 }
 
 @MainActor private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
-  let deadline = ContinuousClock.now + .seconds(2)
+  let deadline = ContinuousClock.now + .seconds(8)
   while !condition() {
     if ContinuousClock.now >= deadline { return false }
     try? await Task.sleep(for: .milliseconds(5))

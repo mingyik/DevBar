@@ -814,8 +814,10 @@ import Testing
   #expect(abs(tailBot.along) < 0.001)
   let tailWidth = hypot(vertices[0].x - vertices[6].x, vertices[0].y - vertices[6].y)
   let neckWidth = hypot(vertices[1].x - vertices[5].x, vertices[1].y - vertices[5].y)
-  #expect(tailWidth > 16)
+  let headWidth = hypot(vertices[2].x - vertices[4].x, vertices[2].y - vertices[4].y)
+  #expect(tailWidth > 0)
   #expect(abs(tailWidth - neckWidth) < 0.001)
+  #expect(headWidth / tailWidth > 1.6 && headWidth / tailWidth < 2.2)
   // Swept-back barbs sit closer to start than the inner notches.
   #expect(barbTop.along < notchTop.along)
   #expect(barbBot.along < notchBot.along)
