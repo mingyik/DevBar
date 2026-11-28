@@ -78,6 +78,70 @@ import Testing
   #expect(view.subviews.isEmpty)
 }
 
+@MainActor @Test func deletingASelectedAnnotationRemovesItAndUndoRestoresIt() throws {
+  _ = NSApplication.shared
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+  window.contentView = view
+  view.screenFrame = view.bounds
+  let bitmap = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 600,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = context
+  NSColor.white.setFill()
+  view.bounds.fill()
+  NSGraphicsContext.restoreGraphicsState()
+  view.frozenFrame = bitmap.cgImage
+  func png(_ image: CGImage?) -> Data? {
+    image.flatMap {
+      NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:])
+    }
+  }
+  let baseline = try #require(png(view.exportFrame()))
+  func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+    try #require(
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+        pressure: 1))
+  }
+  view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 100, y: 150)))
+  view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 600, y: 450)))
+  let toolbar = try #require(view.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+  let rectangle = try #require(
+    toolbar.subviews.compactMap { $0 as? NSButton }.first {
+      $0.identifier?.rawValue == "rect"
+    })
+  rectangle.performClick(nil)
+  view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 200, y: 200)))
+  view.mouseDragged(with: try event(.leftMouseDragged, CGPoint(x: 400, y: 350)))
+  view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 400, y: 350)))
+  let drawn = try #require(png(view.exportFrame()))
+  #expect(drawn != baseline)
+
+  let delete = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "",
+      charactersIgnoringModifiers: "", isARepeat: false, keyCode: 51))
+  view.keyDown(with: delete)
+  #expect(try #require(png(view.exportFrame())) == baseline)
+
+  let undoBar = try #require(view.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+  let undo = try #require(
+    undoBar.subviews.compactMap { $0 as? NSButton }.first {
+      $0.identifier?.rawValue == "undo"
+    })
+  undo.performClick(nil)
+  #expect(try #require(png(view.exportFrame())) == drawn)
+}
+
 @MainActor @Test func screenshotToolbarUsesConsistentColorsInBothAppearances() throws {
   _ = NSApplication.shared
   for name in [NSAppearance.Name.aqua, .darkAqua] {
@@ -450,4 +514,472 @@ import Testing
   view.mouseUp(with: try event(.leftMouseUp, existingText, clicks: 2))
   #expect(view.subviews.compactMap { $0 as? NSTextView }.isEmpty)
   #expect(view.textBoundsForTesting == [committedBounds])
+}
+
+@MainActor private func makeStripedBitmap(width: Int = 800, height: Int = 600) throws -> CGImage {
+  let bitmap = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  let context = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+  NSGraphicsContext.saveGraphicsState()
+  defer { NSGraphicsContext.restoreGraphicsState() }
+  NSGraphicsContext.current = context
+  NSColor.white.setFill()
+  NSRect(x: 0, y: 0, width: width, height: height).fill()
+  NSColor.black.setFill()
+  for x in stride(from: 0, to: width, by: 16) {
+    NSRect(x: x, y: 0, width: 8, height: height).fill()
+  }
+  return try #require(bitmap.cgImage)
+}
+
+@MainActor private func pngData(_ image: CGImage?) -> Data? {
+  image.flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+}
+
+@MainActor private func testMouseEvent(
+  _ type: NSEvent.EventType, _ point: CGPoint, in window: NSWindow
+) -> NSEvent {
+  NSEvent.mouseEvent(
+    with: type, location: point, modifierFlags: [], timestamp: 0,
+    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+    pressure: 1)!
+}
+
+@MainActor private func testKeyEvent(
+  _ code: UInt16, flags: NSEvent.ModifierFlags = [], text: String = "", in window: NSWindow
+) -> NSEvent {
+  NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+    windowNumber: window.windowNumber, context: nil, characters: text,
+    charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+}
+
+@MainActor private func testToolbarButton(_ id: String, in view: NSView) throws -> NSButton {
+  try #require(
+    view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+      $0.identifier?.rawValue == id
+    })
+}
+
+@MainActor private func testOptionButtons(in view: NSView) -> [NSButton] {
+  guard let options = view.subviews.compactMap({ $0 as? NSVisualEffectView }).dropFirst().first
+  else { return [] }
+  return options.subviews.compactMap { $0 as? NSButton }
+}
+
+@MainActor @Test func keyboardDeleteRemovesAllAnnotationTypesAndUndo() throws {
+  _ = NSApplication.shared
+  let panel = SelectionPanel(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+  panel.contentView = view
+  panel.orderFrontRegardless()
+  panel.makeKey()
+  panel.makeFirstResponder(view)
+  defer { panel.orderOut(nil) }
+  view.screenFrame = view.bounds
+  view.frozenFrame = try makeStripedBitmap()
+  let baseline = try #require(pngData(view.exportFrame()))
+
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 100, y: 150), in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 650, y: 500), in: panel))
+
+  struct ShapeCase {
+    let tool: String
+    let modeIndex: Int?
+    let expectedKind: String
+    let keyCode: UInt16
+    let flags: NSEvent.ModifierFlags
+    let hitPoint: CGPoint
+  }
+  let shapeCases: [ShapeCase] = [
+    ShapeCase(
+      tool: "rect", modeIndex: nil, expectedKind: "rect", keyCode: 51, flags: [],
+      hitPoint: CGPoint(x: 200, y: 290)),
+    ShapeCase(
+      tool: "ellipse", modeIndex: nil, expectedKind: "ellipse", keyCode: 117,
+      flags: [.function, .numericPad], hitPoint: CGPoint(x: 200, y: 290)),
+    ShapeCase(
+      tool: "arrow", modeIndex: 1, expectedKind: "arrow", keyCode: 51, flags: [],
+      hitPoint: CGPoint(x: 290, y: 290)),
+    ShapeCase(
+      tool: "arrow", modeIndex: 0, expectedKind: "arrowFilled", keyCode: 117, flags: [.function],
+      hitPoint: CGPoint(x: 290, y: 290)),
+    ShapeCase(
+      tool: "pen", modeIndex: nil, expectedKind: "pen", keyCode: 51, flags: [],
+      hitPoint: CGPoint(x: 340, y: 310)),
+    ShapeCase(
+      tool: "mosaic", modeIndex: 0, expectedKind: "mosaic", keyCode: 117,
+      flags: [.function, .numericPad], hitPoint: CGPoint(x: 340, y: 310)),
+    ShapeCase(
+      tool: "mosaic", modeIndex: 1, expectedKind: "mosaicRect", keyCode: 51, flags: [],
+      hitPoint: CGPoint(x: 290, y: 290)),
+  ]
+
+  for entry in shapeCases {
+    let toolButton = try testToolbarButton(entry.tool, in: view)
+    #expect(toolButton.refusesFirstResponder)
+    if (toolButton.accessibilityValue() as? String) != "1" {
+      toolButton.performClick(nil)
+    }
+    if let modeIndex = entry.modeIndex {
+      let modeBtn = try #require(testOptionButtons(in: view).first { $0.tag == modeIndex })
+      #expect(modeBtn.refusesFirstResponder)
+      modeBtn.performClick(nil)
+    }
+    if let slider = view.subviews.flatMap(\.subviews).compactMap({ $0 as? NSSlider }).first {
+      #expect(slider.refusesFirstResponder)
+      slider.doubleValue = 5
+      NSApp.sendAction(try #require(slider.action), to: slider.target, from: slider)
+    }
+    view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 200, y: 220), in: panel))
+    view.mouseDragged(with: testMouseEvent(.leftMouseDragged, CGPoint(x: 340, y: 310), in: panel))
+    view.mouseDragged(with: testMouseEvent(.leftMouseDragged, CGPoint(x: 380, y: 360), in: panel))
+    view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 380, y: 360), in: panel))
+    #expect(view.markKindsForTesting == [entry.expectedKind])
+    let withMark = try #require(pngData(view.exportFrame()))
+    #expect(withMark != baseline)
+
+    // Command+Delete must not delete the annotation.
+    let cmdDelete = testKeyEvent(entry.keyCode, flags: .command, in: panel)
+    if panel.isKeyWindow { panel.sendEvent(cmdDelete) } else { view.keyDown(with: cmdDelete) }
+    #expect(view.markKindsForTesting == [entry.expectedKind])
+
+    // Interact with a color swatch when visible, then delete via Backspace / Fn+Delete.
+    if let colorBtn = testOptionButtons(in: view).first(where: { $0.frame.width == 28 }) {
+      #expect(colorBtn.refusesFirstResponder)
+      colorBtn.performClick(nil)
+    }
+    let delEvent = testKeyEvent(entry.keyCode, flags: entry.flags, in: panel)
+    if panel.isKeyWindow { panel.sendEvent(delEvent) } else { view.keyDown(with: delEvent) }
+    #expect(view.markBoundsForTesting.isEmpty)
+    #expect(try #require(pngData(view.exportFrame())) == baseline)
+
+    try testToolbarButton("undo", in: view).performClick(nil)
+    #expect(view.markKindsForTesting == [entry.expectedKind])
+    #expect(try #require(pngData(view.exportFrame())) == withMark)
+
+    // Select again and delete while dragging to ensure transient state cleanup prevents OOB crash.
+    let hit = entry.hitPoint
+    view.mouseDown(with: testMouseEvent(.leftMouseDown, hit, in: panel))
+    #expect(view.selectedMarkIndexForTesting == 0)
+    view.mouseDragged(
+      with: testMouseEvent(.leftMouseDragged, CGPoint(x: hit.x + 15, y: hit.y + 15), in: panel))
+    let midDragDel = testKeyEvent(entry.keyCode, flags: entry.flags, in: panel)
+    if panel.isKeyWindow { panel.sendEvent(midDragDel) } else { view.keyDown(with: midDragDel) }
+    view.mouseDragged(
+      with: testMouseEvent(.leftMouseDragged, CGPoint(x: hit.x + 30, y: hit.y + 30), in: panel))
+    view.mouseUp(
+      with: testMouseEvent(.leftMouseUp, CGPoint(x: hit.x + 30, y: hit.y + 30), in: panel))
+    #expect(view.markBoundsForTesting.isEmpty)
+  }
+
+  // Selected text annotation is deleted by Forward Delete, restored by Undo, and deleted by Backspace.
+  try testToolbarButton("text", in: view).performClick(nil)
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 300, y: 300), in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 300, y: 300), in: panel))
+  let editor = try #require(view.subviews.compactMap { $0 as? NSTextView }.first)
+  editor.string = "Delete Me"
+  view.textDidChange(Notification(name: NSText.didChangeNotification, object: editor))
+  #expect(view.textView(editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+  #expect(view.textBoundsForTesting.count == 1)
+  let withText = try #require(pngData(view.exportFrame()))
+  #expect(withText != baseline)
+
+  let forwardDelete = testKeyEvent(117, flags: [.function, .numericPad], in: panel)
+  if panel.isKeyWindow {
+    panel.sendEvent(forwardDelete)
+  } else {
+    view.keyDown(with: forwardDelete)
+  }
+  #expect(view.textBoundsForTesting.isEmpty)
+  #expect(try #require(pngData(view.exportFrame())) == baseline)
+  try testToolbarButton("undo", in: view).performClick(nil)
+  #expect(view.textBoundsForTesting.count == 1)
+  #expect(try #require(pngData(view.exportFrame())) == withText)
+
+  let textBounds = try #require(view.textBoundsForTesting.first)
+  let textCenter = CGPoint(x: textBounds.midX, y: textBounds.midY)
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, textCenter, in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, textCenter, in: panel))
+  #expect(view.selectedTextIndexForTesting == 0)
+  if let colorBtn = testOptionButtons(in: view).first(where: { $0.frame.width == 28 }) {
+    colorBtn.performClick(nil)
+  }
+  let backspace = testKeyEvent(51, in: panel)
+  if panel.isKeyWindow { panel.sendEvent(backspace) } else { view.keyDown(with: backspace) }
+  #expect(view.textBoundsForTesting.isEmpty)
+}
+
+@MainActor @Test func deleteDuringActiveTextEditingEditsTextWithoutRemovingAnnotations() throws {
+  _ = NSApplication.shared
+  let panel = SelectionPanel(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+  panel.contentView = view
+  panel.orderFrontRegardless()
+  panel.makeKey()
+  panel.makeFirstResponder(view)
+  defer { panel.orderOut(nil) }
+  view.screenFrame = view.bounds
+  view.frozenFrame = try makeStripedBitmap()
+
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 100, y: 150), in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 600, y: 450), in: panel))
+
+  // Add a rectangle first so we can verify it survives active text editing deletes.
+  try testToolbarButton("rect", in: view).performClick(nil)
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 150, y: 200), in: panel))
+  view.mouseDragged(with: testMouseEvent(.leftMouseDragged, CGPoint(x: 250, y: 280), in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 250, y: 280), in: panel))
+  #expect(view.markBoundsForTesting.count == 1)
+
+  try testToolbarButton("text", in: view).performClick(nil)
+  view.mouseDown(with: testMouseEvent(.leftMouseDown, CGPoint(x: 400, y: 300), in: panel))
+  view.mouseUp(with: testMouseEvent(.leftMouseUp, CGPoint(x: 400, y: 300), in: panel))
+  let editor = try #require(view.subviews.compactMap { $0 as? NSTextView }.first)
+  editor.string = "abcd"
+  editor.setSelectedRange(NSRange(location: 2, length: 0))
+
+  // Neither handleDeleteKeyEvent nor direct keyDown may delete annotations while editing text.
+  let backspace = testKeyEvent(51, text: "\u{7f}", in: panel)
+  let forwardDelete = testKeyEvent(117, flags: [.function], text: "\u{f728}", in: panel)
+  #expect(!view.handleDeleteKeyEvent(backspace))
+  #expect(!view.handleDeleteKeyEvent(forwardDelete))
+  view.keyDown(with: backspace)
+  view.keyDown(with: forwardDelete)
+  #expect(view.markBoundsForTesting.count == 1)
+  #expect(view.subviews.compactMap { $0 as? NSTextView }.count == 1)
+
+  // Slider adjustment while typing keeps textEditor as firstResponder and edits text normally.
+  if let slider = view.subviews.flatMap(\.subviews).compactMap({ $0 as? NSSlider }).first {
+    slider.doubleValue = 24
+    NSApp.sendAction(try #require(slider.action), to: slider.target, from: slider)
+    #expect(panel.firstResponder === editor)
+  }
+  editor.deleteBackward(nil)
+  editor.deleteForward(nil)
+  #expect(editor.string == "ad")
+  #expect(view.markBoundsForTesting.count == 1)
+}
+
+@MainActor @Test func largeArrowGeometryHitTestingHandlesAndExport() throws {
+  _ = NSApplication.shared
+  // 1. Pure single closed 6-vertex polygon, swept-back barbs, bold neck, no inversion.
+  let start = CGPoint(x: 100, y: 100)
+  let end = CGPoint(x: 260, y: 220)
+  let largePath = SelectionView.arrowPath(start: start, end: end, width: 3, large: true)
+  // AppKit NSBezierPath.close() appends a trailing moveTo back to start: 8 elements total.
+  #expect(largePath.elementCount == 8)
+  var vertices: [CGPoint] = []
+  var pts = [NSPoint](repeating: .zero, count: 3)
+  for index in 0..<largePath.elementCount {
+    let type = largePath.element(at: index, associatedPoints: &pts)
+    switch index {
+    case 0:
+      #expect(type == .moveTo)
+      vertices.append(pts[0])
+    case 1...5:
+      #expect(type == .lineTo)
+      vertices.append(pts[0])
+    case 6:
+      #expect(type == .closePath)
+    case 7:
+      #expect(type == .moveTo)
+      #expect(hypot(pts[0].x - start.x, pts[0].y - start.y) < 0.001)
+    default:
+      Issue.record("Unexpected bezier element at \(index)")
+    }
+  }
+  #expect(vertices.count == 6)
+  #expect(hypot(vertices[0].x - start.x, vertices[0].y - start.y) < 0.001)
+  #expect(hypot(vertices[3].x - end.x, vertices[3].y - end.y) < 0.001)
+  let len = hypot(end.x - start.x, end.y - start.y)
+  let ux = (end.x - start.x) / len
+  let uy = (end.y - start.y) / len
+  let nx = -uy
+  let ny = ux
+  func proj(_ p: CGPoint) -> (along: CGFloat, perp: CGFloat) {
+    let dx = p.x - start.x
+    let dy = p.y - start.y
+    return (dx * ux + dy * uy, dx * nx + dy * ny)
+  }
+  let notchTop = proj(vertices[1])
+  let barbTop = proj(vertices[2])
+  let barbBot = proj(vertices[4])
+  let notchBot = proj(vertices[5])
+  // Swept-back barbs sit closer to start than the inner notches.
+  #expect(barbTop.along < notchTop.along)
+  #expect(barbBot.along < notchBot.along)
+  // Bold neck with innerHalf < outerHalf.
+  #expect(notchTop.perp > 0)
+  #expect(barbTop.perp > notchTop.perp)
+  #expect(abs(notchTop.perp + notchBot.perp) < 0.001)
+  #expect(abs(barbTop.perp + barbBot.perp) < 0.001)
+  #expect(notchTop.perp / barbTop.perp > 0.5)
+
+  // Short thick arrow must not invert (innerHalf < outerHalf).
+  let shortThick = SelectionView.arrowPath(
+    start: CGPoint(x: 0, y: 0), end: CGPoint(x: 20, y: 0), width: 12, large: true)
+  var p1 = [NSPoint](repeating: .zero, count: 3)
+  var p2 = p1
+  _ = shortThick.element(at: 1, associatedPoints: &p1)
+  _ = shortThick.element(at: 2, associatedPoints: &p2)
+  #expect(p1[0].y > 0)
+  #expect(p2[0].y > p1[0].y)
+
+  // Zero-length arrow produces empty path.
+  #expect(SelectionView.arrowPath(start: start, end: start, width: 3, large: true).isEmpty)
+
+  // 2. Interactive workflow: draw, hit-test, endpoint drag, body drag, mode toggle, and export.
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+  window.contentView = view
+  view.screenFrame = view.bounds
+  let bitmap = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 600,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  let ctx = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = ctx
+  NSColor.white.setFill()
+  view.bounds.fill()
+  NSGraphicsContext.restoreGraphicsState()
+  view.frozenFrame = bitmap.cgImage
+  let blankPNG = try #require(pngData(view.exportFrame()))
+
+  func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+    try #require(
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+        pressure: 1))
+  }
+  func button(_ id: String) throws -> NSButton {
+    try #require(
+      view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+        $0.identifier?.rawValue == id
+      })
+  }
+  func modeButton(_ tag: Int) throws -> NSButton {
+    let options = try #require(view.subviews.compactMap { $0 as? NSVisualEffectView }.last)
+    return try #require(options.subviews.compactMap { $0 as? NSButton }.first { $0.tag == tag })
+  }
+
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 150)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 650, y: 500)))
+  try button("arrow").performClick(nil)
+  try modeButton(0).performClick(nil)  // 大头
+
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 200, y: 240)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 420, y: 380)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 420, y: 380)))
+  #expect(view.markKindsForTesting == ["arrowFilled"])
+  let ep0 = try #require(view.arrowEndpointsForTesting.first ?? nil)
+  #expect(ep0.start == CGPoint(x: 200, y: 240))
+  #expect(ep0.end == CGPoint(x: 420, y: 380))
+
+  // Hit-testing succeeds on head interior, shaft midpoint, and narrow tail start, and misses outside.
+  #expect(view.hitMarkForTesting(at: CGPoint(x: 400, y: 367)) == 0)
+  #expect(view.hitMarkForTesting(at: CGPoint(x: 310, y: 310)) == 0)
+  #expect(view.hitMarkForTesting(at: CGPoint(x: 200, y: 240)) == 0)
+  #expect(view.hitMarkForTesting(at: CGPoint(x: 150, y: 450)) == nil)
+
+  // Export renders the filled arrow visibly.
+  let exported = try #require(view.exportFrame())
+  #expect(try #require(pngData(exported)) != blankPNG)
+  let exportedRep = NSBitmapImageRep(cgImage: exported)
+  let midColor = try #require(exportedRep.colorAt(x: 310, y: 600 - 310))
+  #expect(midColor.redComponent > 0.7 && midColor.greenComponent < 0.4)
+
+  // Hovering endpoint shows pointingHand; dragging onto fixed point keeps valid arrow; dragging out updates.
+  view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: 420, y: 380)))
+  #expect(NSCursor.current == NSCursor.pointingHand)
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 420, y: 380)))
+  #expect(NSCursor.current == NSCursor.closedHand)
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 200, y: 240)))
+  #expect(!view.markBoundsForTesting[0].isEmpty)
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 460, y: 240)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 460, y: 240)))
+  let ep1 = try #require(view.arrowEndpointsForTesting.first ?? nil)
+  #expect(ep1.start == CGPoint(x: 200, y: 240))
+  #expect(ep1.end == CGPoint(x: 460, y: 240))
+
+  // Translating arrow body updates both path and endpoints.
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 330, y: 240)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 350, y: 260)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 350, y: 260)))
+  let ep2 = try #require(view.arrowEndpointsForTesting.first ?? nil)
+  #expect(ep2.start == CGPoint(x: 220, y: 260))
+  #expect(ep2.end == CGPoint(x: 480, y: 260))
+
+  // Mode toggle switches between arrowFilled and arrow while preserving endpoints.
+  try modeButton(1).performClick(nil)
+  #expect(view.markKindsForTesting == ["arrow"])
+  let ep3 = try #require(view.arrowEndpointsForTesting.first ?? nil)
+  #expect(ep3.start == CGPoint(x: 220, y: 260))
+  #expect(ep3.end == CGPoint(x: 480, y: 260))
+}
+
+@MainActor @Test func closedLoopPenStrokeIsNotDiscardedAndDraftClampsToSelection() throws {
+  _ = NSApplication.shared
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+  window.contentView = view
+  view.screenFrame = view.bounds
+  view.frozenFrame = try makeStripedBitmap()
+  var completed = false
+  view.complete = { if case .success = $0 { completed = true } }
+
+  func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+    try #require(
+      NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+        pressure: 1))
+  }
+  func button(_ id: String) throws -> NSButton {
+    try #require(
+      view.subviews.flatMap(\.subviews).compactMap { $0 as? NSButton }.first {
+        $0.identifier?.rawValue == id
+      })
+  }
+
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 100, y: 150)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 500, y: 450)))
+
+  // Closed loop returning to exact start point must be retained.
+  try button("pen").performClick(nil)
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 250, y: 250)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 320, y: 310)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 250, y: 250)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 250, y: 250)))
+  #expect(view.markKindsForTesting == ["pen"])
+
+  // Draft drawn beyond selection edge clamps inside selection.
+  try button("rect").performClick(nil)
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 300, y: 300)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 750, y: 550)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 750, y: 550)))
+  #expect(view.selection.contains(try #require(view.markBoundsForTesting.last)))
+
+  // Numpad Enter (keyCode 76) confirms selection.
+  let numpadEnter = try #require(
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.numericPad], timestamp: 0,
+      windowNumber: window.windowNumber, context: nil, characters: "\r",
+      charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 76))
+  view.keyDown(with: numpadEnter)
+  #expect(completed)
 }

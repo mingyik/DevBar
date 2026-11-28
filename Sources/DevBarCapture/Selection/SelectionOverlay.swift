@@ -58,6 +58,7 @@ public final class SelectionOverlay {
     frozenFrames.removeAll()
     renderedFrame = nil
     scrollingRequested = false
+    saveRequested = false
     // Freeze before showing any overlays; each image is captured at native pixels.
     if freeze {
       for screen in NSScreen.screens {
@@ -80,6 +81,7 @@ public final class SelectionOverlay {
           finish(.failure(CaptureError.cancelled))
           return
         }
+        var assignedKeyPanel = false
         for screen in NSScreen.screens {
           guard
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
@@ -109,9 +111,10 @@ public final class SelectionOverlay {
           view.scale = screen.backingScaleFactor
           view.onInteraction = { [weak self] in self?.timeoutTask?.cancel() }
           view.complete = { [weak self, weak view] result in
-            self?.scrollingRequested = view?.scrollingRequested ?? false
+            let scrolling = view?.scrollingRequested ?? false
+            self?.scrollingRequested = scrolling
             self?.saveRequested = view?.saveRequested ?? false
-            self?.renderedFrame = view?.exportFrame()
+            self?.renderedFrame = scrolling ? nil : view?.exportFrame()
             self?.finish(result)
           }
           panel.onEscape = { [weak self] in
@@ -123,11 +126,16 @@ public final class SelectionOverlay {
           if screen.frame.contains(NSEvent.mouseLocation) {
             panel.makeKey()
             panel.makeFirstResponder(view)
+            assignedKeyPanel = true
           }
         }
         guard !panels.isEmpty else {
           finish(.failure(CaptureError.displayUnavailable))
           return
+        }
+        if !assignedKeyPanel, let first = panels.first {
+          first.makeKey()
+          if let view = first.contentView { first.makeFirstResponder(view) }
         }
         onVisibilityChange?(true)
         timeoutTask = Task { [weak self] in
@@ -224,13 +232,20 @@ public final class SelectionOverlay {
 }
 
 @MainActor
-private final class SelectionPanel: NSPanel {
+final class SelectionPanel: NSPanel {
   var onEscape: (() -> Void)?
 
   override func sendEvent(_ event: NSEvent) {
-    if isVisible, isKeyWindow, event.type == .keyDown, event.keyCode == 53 {
-      onEscape?()
-      return
+    if isVisible, isKeyWindow, event.type == .keyDown {
+      if event.keyCode == 53 {
+        onEscape?()
+        return
+      }
+      if let selectionView = contentView as? SelectionView,
+        selectionView.handleDeleteKeyEvent(event)
+      {
+        return
+      }
     }
     super.sendEvent(event)
   }
@@ -310,8 +325,17 @@ final class SelectionView: NSView, NSTextViewDelegate {
   private var resizingMark: (index: Int, origin: CGRect, edge: ResizeEdge)?
   private var mosaicBrush = true
   private var optionsBar: NSVisualEffectView?
-  private var marks: [(String, NSBezierPath, NSColor, CGFloat)] = []
+  struct Mark {
+    var kind: String
+    var path: NSBezierPath
+    var color: NSColor
+    var weight: CGFloat
+    var arrowEndpoints: (start: CGPoint, end: CGPoint)?
+  }
+  private var marks: [Mark] = []
   private var draft: NSBezierPath?
+  private var draftArrowEndpoints: (start: CGPoint, end: CGPoint)?
+  private var draftDidDrag = false
   private var moveOrigin: CGRect?
   private var resizeHandle: CGPoint?
   private var toolbar: NSVisualEffectView?
@@ -322,6 +346,12 @@ final class SelectionView: NSView, NSTextViewDelegate {
     var maxHeight: CGFloat
     var color: NSColor
     var fontSize: CGFloat
+  }
+  private enum AnnotationUndo {
+    case addMark
+    case addText
+    case removeMark(Int, Mark)
+    case removeText(Int, TextAnnotation)
   }
 
   private var mosaicFrame: CGImage?
@@ -335,7 +365,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
     paragraph.alignment = .center
     return paragraph
   }()
-  private var undoKinds: [String] = []
+  private var undoActions: [AnnotationUndo] = []
   private var selectionStyleEditing = false
   private var selectedMark: Int?
   private var selectedText: Int?
@@ -377,11 +407,16 @@ final class SelectionView: NSView, NSTextViewDelegate {
     NSColor.labelColor.setStroke()
     let displayed =
       marks
-      + (draft.map { [(drawingKind, $0, ink, stroke)] }
-        ?? [])
-    for (kind, path, color, weight) in displayed {
-      color.setStroke()
-      if kind.hasPrefix("mosaic"), let frozenFrame {
+      + (draft.map {
+        [
+          Mark(
+            kind: drawingKind, path: $0, color: ink, weight: stroke,
+            arrowEndpoints: draftArrowEndpoints)
+        ]
+      } ?? [])
+    for mark in displayed {
+      mark.color.setStroke()
+      if mark.kind.hasPrefix("mosaic"), let frozenFrame {
         if mosaicFrame == nil {
           let source = CIImage(cgImage: frozenFrame)
           let filtered = source.applyingFilter(
@@ -390,17 +425,21 @@ final class SelectionView: NSView, NSTextViewDelegate {
         }
         if let mosaicFrame {
           NSGraphicsContext.saveGraphicsState()
-          path.addClip()
+          mark.path.addClip()
           NSImage(cgImage: mosaicFrame, size: bounds.size).draw(in: bounds)
           NSGraphicsContext.restoreGraphicsState()
         }
       } else {
-        path.lineWidth = weight
-        if kind == "arrowFilled" {
-          color.setFill()
-          path.fill()
+        mark.path.lineWidth = mark.weight
+        if mark.kind == "arrowFilled" {
+          mark.color.setFill()
+          mark.path.fill()
         } else {
-          path.stroke()
+          if mark.kind == "pen" || mark.kind == "arrow" {
+            mark.path.lineCapStyle = .round
+            mark.path.lineJoinStyle = .round
+          }
+          mark.path.stroke()
         }
       }
     }
@@ -429,17 +468,13 @@ final class SelectionView: NSView, NSTextViewDelegate {
     if let draft, isResizableBoxKind(drawingKind) {
       points = objectHandles(draft.bounds)
     } else if let index = selectedMark, marks.indices.contains(index) {
-      let (kind, path, _, _) = marks[index]
-      if kind.hasPrefix("arrow"), path.elementCount >= 2 {
-        var first = [NSPoint](repeating: .zero, count: 3)
-        var last = first
-        _ = path.element(at: 0, associatedPoints: &first)
-        _ = path.element(at: 1, associatedPoints: &last)
-        points = [first[0], last[0]]
-      } else if isResizableBoxKind(kind) {
-        points = objectHandles(path.bounds)
+      let mark = marks[index]
+      if let endpoints = mark.arrowEndpoints {
+        points = [endpoints.start, endpoints.end]
+      } else if isResizableBoxKind(mark.kind) {
+        points = objectHandles(mark.path.bounds)
       } else {
-        box = path.bounds.insetBy(dx: -5, dy: -5)
+        box = mark.path.bounds.insetBy(dx: -5, dy: -5)
       }
     } else if let index = selectedText, texts.indices.contains(index) {
       box = textBounds(index).insetBy(dx: -6, dy: -4)
@@ -463,30 +498,37 @@ final class SelectionView: NSView, NSTextViewDelegate {
 
   static func arrowPath(start: CGPoint, end: CGPoint, width: CGFloat, large: Bool) -> NSBezierPath {
     let path = NSBezierPath()
-    path.move(to: start)
-    path.line(to: end)
-    let angle = atan2(end.y - start.y, end.x - start.x)
     let length = hypot(end.x - start.x, end.y - start.y)
+    guard length > 0.001 else { return path }
+    let ux = (end.x - start.x) / length
+    let uy = (end.y - start.y) / length
+    let nx = -uy
+    let ny = ux
     if large {
-      let head = min(length * 0.45, max(18, width * 6))
-      let ux = cos(angle)
-      let uy = sin(angle)
-      let nx = -uy
-      let ny = ux
-      let base = CGPoint(x: end.x - head * ux, y: end.y - head * uy)
-      let outer = head * 0.48
-      let inner = max(width * 0.45, head * 0.13)
+      let desiredHead = (12 + width * 5) * (1 + min(0.45, length / 600))
+      let headLength = min(length * 0.58, desiredHead)
+      let barbBack = headLength
+      let notchBack = headLength * 0.85
+      let outerHalf = headLength * 0.46
+      let innerHalf = headLength * 0.25
+      let barbBase = CGPoint(x: end.x - barbBack * ux, y: end.y - barbBack * uy)
+      let notchBase = CGPoint(x: end.x - notchBack * ux, y: end.y - notchBack * uy)
       path.move(to: start)
-      path.line(to: CGPoint(x: base.x + inner * nx, y: base.y + inner * ny))
-      path.line(to: CGPoint(x: base.x + outer * nx, y: base.y + outer * ny))
+      path.line(to: CGPoint(x: notchBase.x + innerHalf * nx, y: notchBase.y + innerHalf * ny))
+      path.line(to: CGPoint(x: barbBase.x + outerHalf * nx, y: barbBase.y + outerHalf * ny))
       path.line(to: end)
-      path.line(to: CGPoint(x: base.x - outer * nx, y: base.y - outer * ny))
-      path.line(to: CGPoint(x: base.x - inner * nx, y: base.y - inner * ny))
+      path.line(to: CGPoint(x: barbBase.x - outerHalf * nx, y: barbBase.y - outerHalf * ny))
+      path.line(to: CGPoint(x: notchBase.x - innerHalf * nx, y: notchBase.y - innerHalf * ny))
       path.close()
     } else {
+      path.lineCapStyle = .round
+      path.lineJoinStyle = .round
+      let angle = atan2(end.y - start.y, end.x - start.x)
       let head = min(length * 0.6, max(12, width * 3))
       let left = CGPoint(x: end.x - head * cos(angle - 0.5), y: end.y - head * sin(angle - 0.5))
       let right = CGPoint(x: end.x - head * cos(angle + 0.5), y: end.y - head * sin(angle + 0.5))
+      path.move(to: start)
+      path.line(to: end)
       path.move(to: left)
       path.line(to: end)
       path.line(to: right)
@@ -526,14 +568,10 @@ final class SelectionView: NSView, NSTextViewDelegate {
     return nil
   }
 
-  private func isArrowHandleHovered(for path: NSBezierPath, at point: CGPoint) -> Bool {
-    guard path.elementCount >= 2 else { return false }
-    var start = [NSPoint](repeating: .zero, count: 3)
-    var end = start
-    _ = path.element(at: 0, associatedPoints: &start)
-    _ = path.element(at: 1, associatedPoints: &end)
-    return hypot(point.x - start[0].x, point.y - start[0].y) < 9
-      || hypot(point.x - end[0].x, point.y - end[0].y) < 9
+  private func isArrowHandleHovered(for mark: Mark, at point: CGPoint) -> Bool {
+    guard let endpoints = mark.arrowEndpoints else { return false }
+    return hypot(point.x - endpoints.start.x, point.y - endpoints.start.y) < 9
+      || hypot(point.x - endpoints.end.x, point.y - endpoints.end.y) < 9
   }
 
   private func textRect(
@@ -556,7 +594,12 @@ final class SelectionView: NSView, NSTextViewDelegate {
       maxHeight: item.maxHeight, fontSize: item.fontSize)
   }
 
-  var markBoundsForTesting: [CGRect] { marks.map(\.1.bounds) }
+  var markBoundsForTesting: [CGRect] { marks.map(\.path.bounds) }
+  var markKindsForTesting: [String] { marks.map(\.kind) }
+  var arrowEndpointsForTesting: [(start: CGPoint, end: CGPoint)?] { marks.map(\.arrowEndpoints) }
+  var selectedMarkIndexForTesting: Int? { selectedMark }
+  var selectedTextIndexForTesting: Int? { selectedText }
+  func hitMarkForTesting(at point: CGPoint) -> Int? { hitMark(at: point) }
   var textBoundsForTesting: [CGRect] { texts.indices.map { textBounds($0) } }
 
   private func makeToolbar(cornerRadius: CGFloat) -> NSVisualEffectView {
@@ -608,12 +651,13 @@ final class SelectionView: NSView, NSTextViewDelegate {
       let button = CaptureToolbarButton(
         image: toolbarImage(symbol: entry.0, tool: entry.1), target: self,
         action: #selector(toolClicked(_:)))
+      button.refusesFirstResponder = true
       button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .regular)
       let action = ["save", "cancel", "confirm", "undo", "scroll"].contains(entry.1)
       let selected = !action && entry.1 == tool
       button.toolSelected = selected
       button.highlightColor = iconColor
-      button.isEnabled = entry.1 != "undo" || !undoKinds.isEmpty
+      button.isEnabled = entry.1 != "undo" || !undoActions.isEmpty
       if !button.isEnabled {
         button.contentTintColor = disabledIconColor
       } else if selected {
@@ -636,6 +680,15 @@ final class SelectionView: NSView, NSTextViewDelegate {
     addSubview(bar)
     toolbar = bar
     showOptions(below: bar.frame)
+    restoreResponder()
+  }
+
+  private func restoreResponder() {
+    guard let window else { return }
+    let target: NSResponder = textEditor ?? self
+    if window.firstResponder !== target {
+      window.makeFirstResponder(target)
+    }
   }
 
   private func toolbarImage(symbol: String, tool: String) -> NSImage {
@@ -778,11 +831,13 @@ final class SelectionView: NSView, NSTextViewDelegate {
     let slider = NSSlider(
       value: Double(tool == "text" ? fontSize : stroke), minValue: tool == "text" ? 10 : 1,
       maxValue: tool == "text" ? 48 : 12, target: self, action: #selector(styleChanged(_:)))
+    slider.refusesFirstResponder = true
     if offset > 0 {
       for index in 0..<2 {
         let title = tool == "arrow" ? (index == 0 ? "大头" : "普通") : (index == 0 ? "涂抹" : "框选")
         let button = CaptureToolbarButton(
           image: modeImage(index: index), target: self, action: #selector(modeChanged(_:)))
+        button.refusesFirstResponder = true
         button.toolTip = title
         button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 18, weight: .regular)
         button.tag = index
@@ -805,6 +860,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
       for (index, color) in palette.enumerated() {
         let button = NSButton(
           title: color == ink ? "✓" : "", target: self, action: #selector(colorChanged(_:)))
+        button.refusesFirstResponder = true
         button.tag = index
         button.isBordered = false
         button.wantsLayer = true
@@ -829,7 +885,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
       NSColor.labelColor.setStroke()
       if isArrow {
         let path = Self.arrowPath(
-          start: CGPoint(x: 3, y: 3), end: CGPoint(x: 22, y: 22), width: 2, large: index == 0)
+          start: CGPoint(x: 3, y: 3), end: CGPoint(x: 21, y: 21), width: 2, large: index == 0)
         if index == 0 {
           path.fill()
         } else {
@@ -858,9 +914,9 @@ final class SelectionView: NSView, NSTextViewDelegate {
     if tool == "arrow" {
       largeArrow = sender.tag == 0
       if selectionStyleEditing, let index = selectedMark, marks.indices.contains(index),
-        marks[index].0.hasPrefix("arrow")
+        marks[index].kind.hasPrefix("arrow")
       {
-        marks[index].0 = largeArrow ? "arrowFilled" : "arrow"
+        marks[index].kind = largeArrow ? "arrowFilled" : "arrow"
         applyStyle()
       }
     } else {
@@ -876,6 +932,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
       stroke = CGFloat(slider.doubleValue)
     }
     applyStyle()
+    restoreResponder()
   }
   @objc private func colorChanged(_ button: NSButton) {
     ink = palette[button.tag]
@@ -903,15 +960,12 @@ final class SelectionView: NSView, NSTextViewDelegate {
       texts[index].maxHeight = selection.maxY - texts[index].origin.y
     }
     if selectionStyleEditing, let index = selectedMark, marks.indices.contains(index) {
-      marks[index].2 = ink
-      marks[index].3 = stroke
-      if marks[index].0.hasPrefix("arrow"), marks[index].1.elementCount >= 2 {
-        var start = [NSPoint](repeating: .zero, count: 3)
-        var end = start
-        _ = marks[index].1.element(at: 0, associatedPoints: &start)
-        _ = marks[index].1.element(at: 1, associatedPoints: &end)
-        marks[index].1 = Self.arrowPath(
-          start: start[0], end: end[0], width: stroke, large: marks[index].0 == "arrowFilled")
+      marks[index].color = ink
+      marks[index].weight = stroke
+      if let endpoints = marks[index].arrowEndpoints {
+        marks[index].path = Self.arrowPath(
+          start: endpoints.start, end: endpoints.end, width: stroke,
+          large: marks[index].kind == "arrowFilled")
       }
     }
     needsDisplay = true
@@ -1012,20 +1066,56 @@ final class SelectionView: NSView, NSTextViewDelegate {
     case "undo":
       selectedMark = nil
       selectedText = nil
-      if let kind = undoKinds.popLast() {
-        if kind == "text" { texts.removeLast() } else { marks.removeLast() }
+      selectionStyleEditing = false
+      clearTransientInteractionState()
+      if let action = undoActions.popLast() {
+        switch action {
+        case .addMark:
+          if !marks.isEmpty { marks.removeLast() }
+        case .addText:
+          if !texts.isEmpty { texts.removeLast() }
+        case .removeMark(let index, let mark):
+          marks.insert(mark, at: min(index, marks.count))
+        case .removeText(let index, let text):
+          texts.insert(text, at: min(index, texts.count))
+        }
       }
       needsDisplay = true
       showToolbar()
+      refreshCursor()
     case let value?:
       selectionStyleEditing = false
       selectedMark = nil
       selectedText = nil
+      clearTransientInteractionState()
       tool = tool == value ? "select" : value
       showToolbar()
     default: break
     }
   }
+  private func clearTransientInteractionState() {
+    anchor = nil
+    draft = nil
+    draftArrowEndpoints = nil
+    draftDidDrag = false
+    editingArrow = nil
+    resizingMark = nil
+    draggingTextIndex = nil
+    draggingMarkIndex = nil
+    dragStartPoint = nil
+    dragTextOrigin = nil
+    dragMarkLastPoint = nil
+    moveOrigin = nil
+    resizeHandle = nil
+    windowCandidate = nil
+  }
+
+  private func refreshCursor() {
+    guard let window else { return }
+    let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    updateCursor(at: point)
+  }
+
   func beginScrollingProgress(
     region: CaptureRegion? = nil, initialInsets: ScrollingInsetControl.Values? = nil
   ) {
@@ -1047,9 +1137,10 @@ final class SelectionView: NSView, NSTextViewDelegate {
     optionsBar = nil
     marks.removeAll()
     texts.removeAll()
+    undoActions.removeAll()
     selectedMark = nil
     selectedText = nil
-    resizingMark = nil
+    clearTransientInteractionState()
     needsDisplay = true
   }
   override var acceptsFirstResponder: Bool { true }
@@ -1238,16 +1329,25 @@ final class SelectionView: NSView, NSTextViewDelegate {
     }
   }
 
+  private func clampToSelection(_ point: CGPoint) -> CGPoint {
+    CGPoint(
+      x: min(max(point.x, selection.minX), selection.maxX),
+      y: min(max(point.y, selection.minY), selection.maxY))
+  }
+
   private func hitMark(at point: CGPoint) -> Int? {
     marks.indices.reversed().first { index in
-      let (kind, path, _, weight) = marks[index]
-      let tolerance = max(12, weight + 8)
-      guard path.bounds.insetBy(dx: -tolerance / 2, dy: -tolerance / 2).contains(point)
+      let mark = marks[index]
+      guard !mark.path.isEmpty else { return false }
+      let tolerance = max(12, mark.weight + 8)
+      guard mark.path.bounds.insetBy(dx: -tolerance / 2, dy: -tolerance / 2).contains(point)
       else { return false }
-      if (kind == "arrowFilled" || kind.hasPrefix("mosaic")) && path.contains(point) {
+      if (mark.kind == "arrowFilled" || mark.kind.hasPrefix("mosaic"))
+        && mark.path.contains(point)
+      {
         return true
       }
-      return path.cgPath.copy(
+      return mark.path.cgPath.copy(
         strokingWithWidth: tolerance, lineCap: .round, lineJoin: .round, miterLimit: 1
       ).contains(point)
     }
@@ -1282,12 +1382,13 @@ final class SelectionView: NSView, NSTextViewDelegate {
       return
     }
     if let index = selectedMark, marks.indices.contains(index) {
-      let (kind, path, _, _) = marks[index]
-      if kind.hasPrefix("arrow"), isArrowHandleHovered(for: path, at: point) {
+      let mark = marks[index]
+      if isArrowHandleHovered(for: mark, at: point) {
         NSCursor.pointingHand.set()
         return
       }
-      if isResizableBoxKind(kind), let edge = markResizeEdge(for: path.bounds, at: point) {
+      if isResizableBoxKind(mark.kind), let edge = markResizeEdge(for: mark.path.bounds, at: point)
+      {
         resizeCursor(for: edge).set()
         return
       }
@@ -1339,32 +1440,27 @@ final class SelectionView: NSView, NSTextViewDelegate {
         return
       }
     }
-    if let index = selectedMark, marks.indices.contains(index), marks[index].0.hasPrefix("arrow") {
-      let path = marks[index].1
-      if path.elementCount >= 2 {
-        var start = [NSPoint](repeating: .zero, count: 3)
-        var end = start
-        _ = path.element(at: 0, associatedPoints: &start)
-        _ = path.element(at: 1, associatedPoints: &end)
-        if hypot(point.x - start[0].x, point.y - start[0].y) < 9 {
-          editingArrow = (index, true, end[0])
-          anchor = point
-          updateCursor(at: point)
-          return
-        }
-        if hypot(point.x - end[0].x, point.y - end[0].y) < 9 {
-          editingArrow = (index, false, start[0])
-          anchor = point
-          updateCursor(at: point)
-          return
-        }
+    if let index = selectedMark, marks.indices.contains(index),
+      let endpoints = marks[index].arrowEndpoints
+    {
+      if hypot(point.x - endpoints.start.x, point.y - endpoints.start.y) < 9 {
+        editingArrow = (index, true, endpoints.end)
+        anchor = point
+        updateCursor(at: point)
+        return
+      }
+      if hypot(point.x - endpoints.end.x, point.y - endpoints.end.y) < 9 {
+        editingArrow = (index, false, endpoints.start)
+        anchor = point
+        updateCursor(at: point)
+        return
       }
     }
     if let index = selectedMark, marks.indices.contains(index),
-      isResizableBoxKind(marks[index].0),
-      let edge = markResizeEdge(for: marks[index].1.bounds, at: point)
+      isResizableBoxKind(marks[index].kind),
+      let edge = markResizeEdge(for: marks[index].path.bounds, at: point)
     {
-      resizingMark = (index, marks[index].1.bounds, edge)
+      resizingMark = (index, marks[index].path.bounds, edge)
       anchor = point
       updateCursor(at: point)
       return
@@ -1373,6 +1469,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
     if !selection.isEmpty && !selection.insetBy(dx: -9, dy: -9).contains(point) {
       selectedMark = nil
       selectedText = nil
+      selectionStyleEditing = false
       anchor = nil
       needsDisplay = true
       return
@@ -1397,12 +1494,12 @@ final class SelectionView: NSView, NSTextViewDelegate {
     if selection.contains(point), let index = hitMark(at: point) {
       selectedMark = index
       selectionStyleEditing = true
-      let kind = marks[index].0
+      let kind = marks[index].kind
       tool = kind.hasPrefix("arrow") ? "arrow" : kind.hasPrefix("mosaic") ? "mosaic" : kind
       largeArrow = kind == "arrowFilled"
       mosaicBrush = kind == "mosaic"
-      styles[tool, default: ToolStyle()].color = marks[index].2
-      styles[tool, default: ToolStyle()].width = marks[index].3
+      styles[tool, default: ToolStyle()].color = marks[index].color
+      styles[tool, default: ToolStyle()].width = marks[index].weight
       showToolbar()
       draggingMarkIndex = index
       dragMarkLastPoint = point
@@ -1423,6 +1520,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
     } else if tool != "select" && selection.contains(point) {
       draft = NSBezierPath()
       draft?.move(to: point)
+      draftArrowEndpoints = nil
+      draftDidDrag = false
     } else if selection.contains(point) {
       moveOrigin = selection
       updateCursor(at: point)
@@ -1442,7 +1541,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
           text: text, origin: content.origin, wrapWidth: max(1, content.width),
           maxHeight: max(1, content.height), color: editor.textColor ?? ink,
           fontSize: editor.font?.pointSize ?? fontSize))
-      undoKinds.append("text")
+      undoActions.append(.addText)
       selectedMark = nil
       selectedText = texts.count - 1
     }
@@ -1469,14 +1568,20 @@ final class SelectionView: NSView, NSTextViewDelegate {
       return
     }
     if let index = draggingMarkIndex, let last = dragMarkLastPoint {
-      let markBounds = marks[index].1.bounds
-      let dx = min(
-        max(point.x - last.x, selection.minX - markBounds.minX),
-        selection.maxX - markBounds.maxX)
-      let dy = min(
-        max(point.y - last.y, selection.minY - markBounds.minY),
-        selection.maxY - markBounds.maxY)
-      marks[index].1.transform(using: AffineTransform(translationByX: dx, byY: dy))
+      let markBounds = marks[index].path.bounds
+      let minDX = selection.minX - markBounds.minX
+      let maxDX = selection.maxX - markBounds.maxX
+      let dx = minDX <= maxDX ? min(max(point.x - last.x, minDX), maxDX) : 0
+      let minDY = selection.minY - markBounds.minY
+      let maxDY = selection.maxY - markBounds.maxY
+      let dy = minDY <= maxDY ? min(max(point.y - last.y, minDY), maxDY) : 0
+      marks[index].path.transform(using: AffineTransform(translationByX: dx, byY: dy))
+      if let endpoints = marks[index].arrowEndpoints {
+        marks[index].arrowEndpoints = (
+          CGPoint(x: endpoints.start.x + dx, y: endpoints.start.y + dy),
+          CGPoint(x: endpoints.end.x + dx, y: endpoints.end.y + dy)
+        )
+      }
       dragMarkLastPoint = CGPoint(x: last.x + dx, y: last.y + dy)
       needsDisplay = true
       updateCursor(at: point)
@@ -1484,9 +1589,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
     }
     guard let anchor else { return }
     if let edit = resizingMark {
-      let clamped = CGPoint(
-        x: min(max(point.x, selection.minX), selection.maxX),
-        y: min(max(point.y, selection.minY), selection.maxY))
+      let clamped = clampToSelection(point)
       var left = edit.origin.minX
       var right = edit.origin.maxX
       var bottom = edit.origin.minY
@@ -1496,52 +1599,62 @@ final class SelectionView: NSView, NSTextViewDelegate {
       if edit.edge.bottom { bottom = max(selection.minY, min(clamped.y, top - 4)) }
       if edit.edge.top { top = min(selection.maxY, max(clamped.y, bottom + 4)) }
       let rect = CGRect(x: left, y: bottom, width: right - left, height: top - bottom)
-      let kind = marks[edit.index].0
-      marks[edit.index].1 =
+      let kind = marks[edit.index].kind
+      marks[edit.index].path =
         kind == "ellipse" ? NSBezierPath(ovalIn: rect) : NSBezierPath(rect: rect)
       needsDisplay = true
       updateCursor(at: point)
       return
     }
     if let edit = editingArrow {
-      let clamped = CGPoint(
-        x: min(max(point.x, selection.minX), selection.maxX),
-        y: min(max(point.y, selection.minY), selection.maxY))
-      marks[edit.index].1 = Self.arrowPath(
-        start: edit.start ? clamped : edit.fixed,
-        end: edit.start ? edit.fixed : clamped, width: marks[edit.index].3,
-        large: marks[edit.index].0 == "arrowFilled")
-      needsDisplay = true
+      let clamped = clampToSelection(point)
+      if hypot(clamped.x - edit.fixed.x, clamped.y - edit.fixed.y) >= 3 {
+        let start = edit.start ? clamped : edit.fixed
+        let end = edit.start ? edit.fixed : clamped
+        marks[edit.index].arrowEndpoints = (start, end)
+        marks[edit.index].path = Self.arrowPath(
+          start: start, end: end, width: marks[edit.index].weight,
+          large: marks[edit.index].kind == "arrowFilled")
+        needsDisplay = true
+      }
+      updateCursor(at: point)
       return
     }
     if draft != nil {
+      let clamped = clampToSelection(point)
+      if hypot(clamped.x - anchor.x, clamped.y - anchor.y) >= 3 {
+        draftDidDrag = true
+      }
       if tool == "mosaic" && mosaicBrush {
         let last = draft?.currentPoint ?? anchor
-        let distance = hypot(point.x - last.x, point.y - last.y)
+        let distance = hypot(clamped.x - last.x, clamped.y - last.y)
         let steps = max(1, Int(distance / 3))
         let diameter = max(16, stroke * 6)
         for step in 0...steps {
           let t = CGFloat(step) / CGFloat(steps)
           let center = CGPoint(
-            x: last.x + (point.x - last.x) * t, y: last.y + (point.y - last.y) * t)
+            x: last.x + (clamped.x - last.x) * t, y: last.y + (clamped.y - last.y) * t)
           draft?.appendOval(
             in: CGRect(
               x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter,
               height: diameter))
         }
-        draft?.move(to: point)
+        draft?.move(to: clamped)
       } else if tool == "pen" {
-        draft?.line(to: point)
+        draft?.lineCapStyle = .round
+        draft?.lineJoinStyle = .round
+        draft?.line(to: clamped)
       } else {
         let rect = CGRect(
-          x: min(anchor.x, point.x), y: min(anchor.y, point.y), width: abs(point.x - anchor.x),
-          height: abs(point.y - anchor.y))
+          x: min(anchor.x, clamped.x), y: min(anchor.y, clamped.y),
+          width: abs(clamped.x - anchor.x), height: abs(clamped.y - anchor.y))
         if tool == "rect" || tool == "mosaic" {
           draft = NSBezierPath(rect: rect)
         } else if tool == "ellipse" {
           draft = NSBezierPath(ovalIn: rect)
         } else {
-          draft = Self.arrowPath(start: anchor, end: point, width: stroke, large: largeArrow)
+          draftArrowEndpoints = (anchor, clamped)
+          draft = Self.arrowPath(start: anchor, end: clamped, width: stroke, large: largeArrow)
         }
       }
     } else if let original = moveOrigin {
@@ -1589,30 +1702,32 @@ final class SelectionView: NSView, NSTextViewDelegate {
         return
       }
     }
-    if let anchor, draft != nil, hypot(end.x - anchor.x, end.y - anchor.y) < 3 {
+    let clampedEnd = selection.isEmpty ? end : clampToSelection(end)
+    let isFreehand = tool == "pen" || (tool == "mosaic" && mosaicBrush)
+    if let anchor, draft != nil,
+      hypot(clampedEnd.x - anchor.x, clampedEnd.y - anchor.y) < 3,
+      !(isFreehand && draftDidDrag)
+    {
       draft = nil
+      draftArrowEndpoints = nil
     } else {
       mouseDragged(with: event)
     }
-    if let draft {
-      marks.append((drawingKind, draft, ink, stroke))
-      undoKinds.append("mark")
+    if let draft, !draft.isEmpty {
+      marks.append(
+        Mark(
+          kind: drawingKind, path: draft, color: ink, weight: stroke,
+          arrowEndpoints: tool == "arrow" ? draftArrowEndpoints : nil))
+      undoActions.append(.addMark)
       selectedMark = marks.count - 1
       self.draft = nil
+      self.draftArrowEndpoints = nil
+      self.draftDidDrag = false
     }
     if let selectedWindowOutline, selectedWindowOutline != selection {
       self.selectedWindowOutline = nil
     }
-    anchor = nil
-    editingArrow = nil
-    resizingMark = nil
-    draggingTextIndex = nil
-    draggingMarkIndex = nil
-    dragStartPoint = nil
-    dragTextOrigin = nil
-    dragMarkLastPoint = nil
-    moveOrigin = nil
-    resizeHandle = nil
+    clearTransientInteractionState()
     if !selection.isEmpty {
       if scrollingRequested && frozenFrame == nil { confirm() } else { showToolbar() }
     }
@@ -1620,18 +1735,48 @@ final class SelectionView: NSView, NSTextViewDelegate {
     updateCursor(at: end)
   }
 
+  func handleDeleteKeyEvent(_ event: NSEvent) -> Bool {
+    guard !captureInProgress, textEditor == nil,
+      !(window?.firstResponder is NSTextView),
+      event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+      event.keyCode == 51 || event.keyCode == 117
+    else { return false }
+    return deleteSelectedAnnotation()
+  }
+
   override func keyDown(with event: NSEvent) {
     guard !captureInProgress else { return }
+    if handleDeleteKeyEvent(event) { return }
     if event.keyCode == 53 {
       complete?(.failure(CaptureError.cancelled))
-    } else if event.keyCode == 36 {
+    } else if event.keyCode == 36 || event.keyCode == 76 {
       confirm()
     } else {
       super.keyDown(with: event)
     }
   }
 
+  @discardableResult
+  private func deleteSelectedAnnotation() -> Bool {
+    if let index = selectedMark, marks.indices.contains(index) {
+      undoActions.append(.removeMark(index, marks.remove(at: index)))
+      selectedMark = nil
+    } else if let index = selectedText, texts.indices.contains(index) {
+      undoActions.append(.removeText(index, texts.remove(at: index)))
+      selectedText = nil
+    } else {
+      return false
+    }
+    selectionStyleEditing = false
+    clearTransientInteractionState()
+    needsDisplay = true
+    showToolbar()
+    refreshCursor()
+    return true
+  }
+
   private func confirm(targetWindow: (frame: CGRect, id: CGWindowID)? = nil) {
+    commitText()
     guard selection.width > 0, selection.height > 0 else { return }
     var global = selection.offsetBy(dx: screenFrame.minX, dy: screenFrame.minY)
     var windowID: CGWindowID?
@@ -1710,6 +1855,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
 
 @MainActor private final class CaptureToolbarButton: NSButton {
   override var allowsVibrancy: Bool { false }
+  override var acceptsFirstResponder: Bool { false }
   var toolSelected = false
   var highlightColor: NSColor = .labelColor
   private var hovered = false
