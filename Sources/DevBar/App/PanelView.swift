@@ -180,14 +180,42 @@ struct PanelView: View {
         }
       }
       if model.page == .doc {
-        ActionIcon(symbol: "eraser", label: Strings.clipboardClear, scheme: scheme) {
-          webHost.clearDocument()
+        Button {
+          webHost.setDocumentDisplay(model.documentDisplay == "preview" ? "source" : "preview")
+        } label: {
+          Group {
+            if model.documentDisplay == "preview" {
+              Image(nsImage: AppIcons.documentEdit).resizable().frame(width: 14, height: 14)
+            } else {
+              Image(systemName: "eye")
+                .font(.system(size: 13, weight: .regular))
+            }
+          }
+          .devbarIconColor(scheme)
+          .frame(width: 24, height: 24)
         }
-        ActionIcon(
-          symbol: "photo", label: Strings.documentExportImage, scheme: scheme
-        ) {
-          webHost.exportDocumentImage()
+        .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
+        .help(model.documentDisplay == "preview" ? Strings.documentEdit : Strings.documentPreview)
+        .accessibilityLabel(
+          model.documentDisplay == "preview" ? Strings.documentEdit : Strings.documentPreview)
+        Button {
+          webHost.setDocumentDisplay(model.documentSplitButtonTarget)
+        } label: {
+          Group {
+            if model.documentDisplay == "split" {
+              Image(nsImage: AppIcons.documentEdit).resizable().frame(width: 14, height: 14)
+            } else {
+              Image(systemName: "rectangle.split.2x1")
+                .font(.system(size: 13, weight: .regular))
+            }
+          }
+          .devbarIconColor(scheme)
+          .frame(width: 24, height: 24)
         }
+        .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
+        .help(model.documentDisplay == "split" ? Strings.documentEdit : Strings.documentSplit)
+        .accessibilityLabel(
+          model.documentDisplay == "split" ? Strings.documentEdit : Strings.documentSplit)
       }
       ActionIcon(symbol: "xmark", label: Strings.panelClose, scheme: scheme) {
         model.onClosePanel?()

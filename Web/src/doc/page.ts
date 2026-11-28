@@ -60,8 +60,8 @@ export class DocPage {
   private scrollSource: "editor" | "preview" | null = null;
   private pending: Promise<void> = Promise.resolve();
   private toggle: HTMLButtonElement;
-  private previewButton: HTMLButtonElement;
-  private splitButton: HTMLButtonElement;
+  private clearButton: HTMLButtonElement;
+  private exportButton: HTMLButtonElement;
   private readingButton: HTMLButtonElement;
   private solidReading = false;
   private lastReportedDirty: boolean | null = null;
@@ -87,18 +87,18 @@ export class DocPage {
       this.cycleDisplayMode();
     });
     shell.actions.append(this.toggle);
-    this.previewButton = iconButton("preview", () => {
-      this.setDisplayMode(this.display === "preview" ? "source" : "preview");
+    this.clearButton = iconButton("clear", () => {
+      this.clear();
     });
-    this.splitButton = iconButton("split", () => {
-      this.setDisplayMode(this.display === "split" ? "source" : "split");
+    this.exportButton = iconButton("exportImage", () => {
+      void this.export();
     });
     this.readingButton = iconButton("solidReading", () => {
       void this.toggleSolidReading();
     });
     this.previewActions.append(
-      this.previewButton,
-      this.splitButton,
+      this.clearButton,
+      this.exportButton,
       this.readingButton,
     );
     shell.content.append(this.previewActions);
@@ -283,22 +283,10 @@ export class DocPage {
           ? strings.modeSplit
           : strings.modeEdit,
     );
-    this.toggle.hidden = true; // Mode control lives in the floating pill.
-    setIcon(
-      this.previewButton,
-      this.display === "preview" ? "edit" : "preview",
-    );
-    setButtonLabel(
-      this.previewButton,
-      this.display === "preview" ? strings.modeEdit : strings.modePreview,
-    );
-    setIcon(this.splitButton, this.display === "split" ? "edit" : "split");
-    setButtonLabel(
-      this.splitButton,
-      this.display === "split" ? strings.modeEdit : strings.modeSplit,
-    );
-    this.previewButton.hidden = !this.previewAllowed;
-    this.splitButton.hidden = !this.previewAllowed;
+    this.toggle.hidden = true; // Mode control lives in the native title bar.
+    setButtonLabel(this.clearButton, strings.clear);
+    this.exportButton.hidden = !this.previewAllowed;
+    setButtonLabel(this.exportButton, strings.exportImage);
     setIcon(
       this.readingButton,
       this.solidReading ? "glassReading" : "solidReading",

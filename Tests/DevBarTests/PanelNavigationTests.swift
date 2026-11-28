@@ -604,10 +604,6 @@ import Testing
     let webFrame = controller.panel.convertToScreen(webView.convert(webView.bounds, to: nil))
     return CGPoint(x: webFrame.minX + coordinates[0], y: webFrame.maxY - coordinates[1])
   }
-  func clickModeButton(_ selector: String) async throws {
-    _ = try await webView.evaluateJavaScript(
-      "document.querySelector('#doc .doc-floating-actions .\(selector)').click()")
-  }
   func waitForToolbarCornerStable() async throws -> CGPoint {
     var previous: CGPoint?
     for _ in 0..<100 {
@@ -652,10 +648,8 @@ import Testing
     controller.panel.setFrame(initialFrame, display: true)
     try await Task.sleep(for: .milliseconds(100))
     let toolbarCorner = try await waitForToolbarCornerStable()
-    for (button, mode) in [
-      ("icon-split", "split"), ("icon-preview", "preview"), ("icon-preview", "source"),
-    ] {
-      try await clickModeButton(button)
+    for mode in ["split", "preview", "source"] {
+      controller.webHost.setDocumentDisplay(mode)
       for _ in 0..<100 {
         if controller.model.documentDisplay == mode { break }
         try await Task.sleep(for: .milliseconds(20))
@@ -672,7 +666,7 @@ import Testing
       }
     }
   }
-  try await clickModeButton("icon-split")
+  controller.webHost.setDocumentDisplay("split")
   for _ in 0..<100 {
     if controller.model.documentSplit { break }
     try await Task.sleep(for: .milliseconds(20))
@@ -701,15 +695,12 @@ import Testing
       const previewActions = content.querySelector('.doc-preview-actions');
       const editorActions = content.querySelector('.doc-editing-actions');
       const toolbar = content.querySelector('.page-toolbar');
-      const preview = previewActions.querySelector('.icon-preview');
-      const split = previewActions.querySelector('.icon-split');
+      const clear = previewActions.querySelector('.icon-clear');
+      const image = previewActions.querySelector('.icon-exportImage');
       const reading = previewActions.querySelector('.icon-solidReading');
       return content.classList.contains('split') && editorActions === null
         && content.querySelector('.icon-save') === null
-        && content.querySelector('.icon-clear') === null
-        && content.querySelector('.icon-exportImage') === null
-        && preview !== null && split !== null && reading !== null
-        && split.dataset.icon === 'edit'
+        && clear !== null && image !== null && reading !== null
         && getComputedStyle(toolbar).display === 'none'
         && getComputedStyle(content.querySelector('.file-label')).display === 'none'
         && getComputedStyle(reading).display === 'flex'
