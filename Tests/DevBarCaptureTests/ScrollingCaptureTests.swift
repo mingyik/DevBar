@@ -274,90 +274,6 @@ private func testRegion() throws -> CaptureRegion {
   #expect((previews.last?.height ?? 0) > (previews.first?.height ?? 0))
 }
 
-@MainActor @Test func scrollingPreviewCatchesUpBeforeFinishWhileStillRunning() async throws {
-  let clock = PreviewClock()
-  let frames = Frames([0, 42, 84, 126].map { frame(offset: $0) }, repeatingLast: true)
-  let finish = ScreenshotScrollingCapture.FinishSignal()
-  let region = try testRegion()
-  final class State {
-    var previews: [Int] = []
-    var height = 0
-    var progressCount = 0
-    var progressAtFullPreview: Int?
-    var result: ScreenshotScrollingCapture.Result?
-  }
-  let state = State()
-  let capture = Task { @MainActor in
-    state.result = await ScreenshotScrollingCapture.captureFrames(
-      region: region, finishSignal: finish,
-      onPreview: { preview in
-        state.previews.append(preview.height)
-        if preview.height >= 246, state.progressAtFullPreview == nil {
-          state.progressAtFullPreview = state.progressCount
-        }
-      },
-      onProgress: { value, _ in
-        state.height = value
-        state.progressCount += 1
-      },
-      nextFrame: { await frames.next() },
-      currentTime: { clock.now() },
-      sleep: { try await clock.sleep($0) })
-  }
-  defer { capture.cancel() }
-
-  guard await waitUntil({ state.previews == [120] && state.height == 120 }) else {
-    Issue.record("expected the initial preview before any clock movement")
-    return
-  }
-  #expect(clock.now() == 0)
-
-  while state.height < 246 {
-    guard await clock.waitUntilSleeping() else {
-      Issue.record("capture did not wait for the next sample")
-      return
-    }
-    let next = clock.now() + 0.03
-    guard next < 0.25 else {
-      Issue.record("growth left the throttle window at \(clock.now())")
-      return
-    }
-    clock.advance(to: next)
-  }
-  guard await clock.waitUntilSleeping() else {
-    Issue.record("capture did not stop on the throttled preview")
-    return
-  }
-  #expect(state.height == 246)
-  #expect(state.previews == [120])
-  #expect(clock.now() < 0.25)
-
-  let progressBeforeFlush = state.progressCount
-  clock.advance(to: 0.25)
-  guard await waitUntil({ state.previews.contains(246) }) else {
-    Issue.record("idle flush did not publish the grown preview")
-    return
-  }
-  #expect(state.progressAtFullPreview == progressBeforeFlush)
-  #expect(!finish.isRequested)
-  finish.request()
-  let pump = Task {
-    let deadline = ContinuousClock.now + .seconds(2)
-    while !Task.isCancelled, ContinuousClock.now < deadline {
-      if clock.hasWaiter { clock.advance(by: 0.03) }
-      await Task.yield()
-    }
-    if !Task.isCancelled { capture.cancel() }
-  }
-  await capture.value
-  pump.cancel()
-  guard case .success(let image) = state.result else {
-    Issue.record("expected the idle preview flush to finish the capture")
-    return
-  }
-  #expect(image.height == 246)
-}
-
 @Test func scrollingMatchesAndKeepsFixedFooter() async throws {
   let frames = Frames([frame(offset: 0, footer: 18), frame(offset: 42, footer: 18)])
   let finish = ScreenshotScrollingCapture.FinishSignal()
@@ -885,28 +801,6 @@ private func repaintedBand(_ image: CGImage, columns: Range<Int>) -> CGImage {
       continue
     }
     #expect(image.height == 162)
-  }
-}
-
-@MainActor @Test func scrollingPausedHeightLimitCanBeCancelled() async throws {
-  let clock = PreviewClock()
-  let frames = Frames([frame(offset: 0)])
-  let region = try testRegion()
-  var paused = false
-  let task = Task { @MainActor in
-    let result = await ScreenshotScrollingCapture.captureFrames(
-      region: region, finishSignal: .init(), heightLimit: 120,
-      onLimitReached: { paused = true }, onProgress: { _, _ in },
-      nextFrame: { await frames.next() }, currentTime: { clock.now() },
-      sleep: { try await clock.sleep($0) })
-    if case .cancelled = result { return true }
-    return false
-  }
-  #expect(await waitUntil { paused })
-  task.cancel()
-  guard await task.value else {
-    Issue.record("cancelling the paused capture must not return an image")
-    return
   }
 }
 
@@ -1560,4 +1454,112 @@ private func registrationSample(_ offset: Int) -> ScreenshotSupport.ScrollingSam
     return
   }
   #expect(image.height == 260)
+}
+
+@Suite(.serialized) struct ScrollingTimingTests {
+  @MainActor @Test func scrollingPreviewCatchesUpBeforeFinishWhileStillRunning() async throws {
+    let clock = PreviewClock()
+    let frames = Frames([0, 42, 84, 126].map { frame(offset: $0) }, repeatingLast: true)
+    let finish = ScreenshotScrollingCapture.FinishSignal()
+    let region = try testRegion()
+    final class State {
+      var previews: [Int] = []
+      var height = 0
+      var progressCount = 0
+      var progressAtFullPreview: Int?
+      var result: ScreenshotScrollingCapture.Result?
+    }
+    let state = State()
+    let capture = Task { @MainActor in
+      state.result = await ScreenshotScrollingCapture.captureFrames(
+        region: region, finishSignal: finish,
+        onPreview: { preview in
+          state.previews.append(preview.height)
+          if preview.height >= 246, state.progressAtFullPreview == nil {
+            state.progressAtFullPreview = state.progressCount
+          }
+        },
+        onProgress: { value, _ in
+          state.height = value
+          state.progressCount += 1
+        },
+        nextFrame: { await frames.next() },
+        currentTime: { clock.now() },
+        sleep: { try await clock.sleep($0) })
+    }
+    defer { capture.cancel() }
+
+    guard await waitUntil({ state.previews == [120] && state.height == 120 }) else {
+      Issue.record("expected the initial preview before any clock movement")
+      return
+    }
+    #expect(clock.now() == 0)
+
+    while state.height < 246 {
+      guard await clock.waitUntilSleeping() else {
+        Issue.record("capture did not wait for the next sample")
+        return
+      }
+      let next = clock.now() + 0.03
+      guard next < 0.25 else {
+        Issue.record("growth left the throttle window at \(clock.now())")
+        return
+      }
+      clock.advance(to: next)
+    }
+    guard await clock.waitUntilSleeping() else {
+      Issue.record("capture did not stop on the throttled preview")
+      return
+    }
+    #expect(state.height == 246)
+    #expect(state.previews == [120])
+    #expect(clock.now() < 0.25)
+
+    let progressBeforeFlush = state.progressCount
+    clock.advance(to: 0.25)
+    guard await waitUntil({ state.previews.contains(246) }) else {
+      Issue.record("idle flush did not publish the grown preview")
+      return
+    }
+    #expect(state.progressAtFullPreview == progressBeforeFlush)
+    #expect(!finish.isRequested)
+    finish.request()
+    let pump = Task {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while !Task.isCancelled, ContinuousClock.now < deadline {
+        if clock.hasWaiter { clock.advance(by: 0.03) }
+        await Task.yield()
+      }
+      if !Task.isCancelled { capture.cancel() }
+    }
+    await capture.value
+    pump.cancel()
+    guard case .success(let image) = state.result else {
+      Issue.record("expected the idle preview flush to finish the capture")
+      return
+    }
+    #expect(image.height == 246)
+  }
+
+  @MainActor @Test func scrollingPausedHeightLimitCanBeCancelled() async throws {
+    let clock = PreviewClock()
+    let frames = Frames([frame(offset: 0)])
+    let region = try testRegion()
+    var paused = false
+    let task = Task { @MainActor in
+      let result = await ScreenshotScrollingCapture.captureFrames(
+        region: region, finishSignal: .init(), heightLimit: 120,
+        onLimitReached: { paused = true }, onProgress: { _, _ in },
+        nextFrame: { await frames.next() }, currentTime: { clock.now() },
+        sleep: { try await clock.sleep($0) })
+      if case .cancelled = result { return true }
+      return false
+    }
+    #expect(await waitUntil { paused })
+    task.cancel()
+    guard await task.value else {
+      Issue.record("cancelling the paused capture must not return an image")
+      return
+    }
+  }
 }
