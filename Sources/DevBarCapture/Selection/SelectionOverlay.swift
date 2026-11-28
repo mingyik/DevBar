@@ -335,7 +335,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
   private var marks: [Mark] = []
   private var draft: NSBezierPath?
   private var draftArrowEndpoints: (start: CGPoint, end: CGPoint)?
-  private var draftDidDrag = false
+  private var draftTravelDistance: CGFloat = 0
+  private var draftLastPoint: CGPoint?
   private var moveOrigin: CGRect?
   private var resizeHandle: CGPoint?
   private var toolbar: NSVisualEffectView?
@@ -505,20 +506,22 @@ final class SelectionView: NSView, NSTextViewDelegate {
     let nx = -uy
     let ny = ux
     if large {
-      let desiredHead = (12 + width * 5) * (1 + min(0.45, length / 600))
-      let headLength = min(length * 0.58, desiredHead)
+      let desiredHead = (16 + width * 5.5) * (1 + min(0.45, length / 500))
+      let headLength = min(length * 0.56, desiredHead)
       let barbBack = headLength
-      let notchBack = headLength * 0.85
-      let outerHalf = headLength * 0.46
+      let notchBack = headLength * 0.82
+      let outerHalf = headLength * 0.48
       let innerHalf = headLength * 0.25
+      let tailHalf = innerHalf
       let barbBase = CGPoint(x: end.x - barbBack * ux, y: end.y - barbBack * uy)
       let notchBase = CGPoint(x: end.x - notchBack * ux, y: end.y - notchBack * uy)
-      path.move(to: start)
+      path.move(to: CGPoint(x: start.x + tailHalf * nx, y: start.y + tailHalf * ny))
       path.line(to: CGPoint(x: notchBase.x + innerHalf * nx, y: notchBase.y + innerHalf * ny))
       path.line(to: CGPoint(x: barbBase.x + outerHalf * nx, y: barbBase.y + outerHalf * ny))
       path.line(to: end)
       path.line(to: CGPoint(x: barbBase.x - outerHalf * nx, y: barbBase.y - outerHalf * ny))
       path.line(to: CGPoint(x: notchBase.x - innerHalf * nx, y: notchBase.y - innerHalf * ny))
+      path.line(to: CGPoint(x: start.x - tailHalf * nx, y: start.y - tailHalf * ny))
       path.close()
     } else {
       path.lineCapStyle = .round
@@ -594,13 +597,15 @@ final class SelectionView: NSView, NSTextViewDelegate {
       maxHeight: item.maxHeight, fontSize: item.fontSize)
   }
 
-  var markBoundsForTesting: [CGRect] { marks.map(\.path.bounds) }
-  var markKindsForTesting: [String] { marks.map(\.kind) }
-  var arrowEndpointsForTesting: [(start: CGPoint, end: CGPoint)?] { marks.map(\.arrowEndpoints) }
-  var selectedMarkIndexForTesting: Int? { selectedMark }
-  var selectedTextIndexForTesting: Int? { selectedText }
-  func hitMarkForTesting(at point: CGPoint) -> Int? { hitMark(at: point) }
-  var textBoundsForTesting: [CGRect] { texts.indices.map { textBounds($0) } }
+  #if DEBUG
+    var markBoundsForTesting: [CGRect] { marks.map(\.path.bounds) }
+    var markKindsForTesting: [String] { marks.map(\.kind) }
+    var arrowEndpointsForTesting: [(start: CGPoint, end: CGPoint)?] { marks.map(\.arrowEndpoints) }
+    var selectedMarkIndexForTesting: Int? { selectedMark }
+    var selectedTextIndexForTesting: Int? { selectedText }
+    func hitMarkForTesting(at point: CGPoint) -> Int? { hitMark(at: point) }
+    var textBoundsForTesting: [CGRect] { texts.indices.map { textBounds($0) } }
+  #endif
 
   private func makeToolbar(cornerRadius: CGFloat) -> NSVisualEffectView {
     let bar = NSVisualEffectView()
@@ -1097,7 +1102,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
     anchor = nil
     draft = nil
     draftArrowEndpoints = nil
-    draftDidDrag = false
+    draftTravelDistance = 0
+    draftLastPoint = nil
     editingArrow = nil
     resizingMark = nil
     draggingTextIndex = nil
@@ -1521,7 +1527,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
       draft = NSBezierPath()
       draft?.move(to: point)
       draftArrowEndpoints = nil
-      draftDidDrag = false
+      draftTravelDistance = 0
+      draftLastPoint = point
     } else if selection.contains(point) {
       moveOrigin = selection
       updateCursor(at: point)
@@ -1622,9 +1629,10 @@ final class SelectionView: NSView, NSTextViewDelegate {
     }
     if draft != nil {
       let clamped = clampToSelection(point)
-      if hypot(clamped.x - anchor.x, clamped.y - anchor.y) >= 3 {
-        draftDidDrag = true
+      if let previous = draftLastPoint {
+        draftTravelDistance += hypot(clamped.x - previous.x, clamped.y - previous.y)
       }
+      draftLastPoint = clamped
       if tool == "mosaic" && mosaicBrush {
         let last = draft?.currentPoint ?? anchor
         let distance = hypot(clamped.x - last.x, clamped.y - last.y)
@@ -1706,7 +1714,7 @@ final class SelectionView: NSView, NSTextViewDelegate {
     let isFreehand = tool == "pen" || (tool == "mosaic" && mosaicBrush)
     if let anchor, draft != nil,
       hypot(clampedEnd.x - anchor.x, clampedEnd.y - anchor.y) < 3,
-      !(isFreehand && draftDidDrag)
+      !(isFreehand && draftTravelDistance >= 3)
     {
       draft = nil
       draftArrowEndpoints = nil
@@ -1722,7 +1730,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
       selectedMark = marks.count - 1
       self.draft = nil
       self.draftArrowEndpoints = nil
-      self.draftDidDrag = false
+      self.draftTravelDistance = 0
+      self.draftLastPoint = nil
     }
     if let selectedWindowOutline, selectedWindowOutline != selection {
       self.selectedWindowOutline = nil

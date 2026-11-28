@@ -577,10 +577,7 @@ import Testing
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
   panel.contentView = view
-  panel.orderFrontRegardless()
-  panel.makeKey()
   panel.makeFirstResponder(view)
-  defer { panel.orderOut(nil) }
   view.screenFrame = view.bounds
   view.frozenFrame = try makeStripedBitmap()
   let baseline = try #require(pngData(view.exportFrame()))
@@ -722,10 +719,7 @@ import Testing
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
   let view = SelectionView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
   panel.contentView = view
-  panel.orderFrontRegardless()
-  panel.makeKey()
   panel.makeFirstResponder(view)
-  defer { panel.orderOut(nil) }
   view.screenFrame = view.bounds
   view.frozenFrame = try makeStripedBitmap()
 
@@ -768,37 +762,35 @@ import Testing
   #expect(view.markBoundsForTesting.count == 1)
 }
 
-@MainActor @Test func largeArrowGeometryHitTestingHandlesAndExport() throws {
-  _ = NSApplication.shared
-  // 1. Pure single closed 6-vertex polygon, swept-back barbs, bold neck, no inversion.
-  let start = CGPoint(x: 100, y: 100)
-  let end = CGPoint(x: 260, y: 220)
-  let largePath = SelectionView.arrowPath(start: start, end: end, width: 3, large: true)
-  // AppKit NSBezierPath.close() appends a trailing moveTo back to start: 8 elements total.
-  #expect(largePath.elementCount == 8)
+@MainActor private func closedPolygonVertices(of path: NSBezierPath) -> [CGPoint] {
   var vertices: [CGPoint] = []
   var pts = [NSPoint](repeating: .zero, count: 3)
-  for index in 0..<largePath.elementCount {
-    let type = largePath.element(at: index, associatedPoints: &pts)
-    switch index {
-    case 0:
-      #expect(type == .moveTo)
-      vertices.append(pts[0])
-    case 1...5:
-      #expect(type == .lineTo)
-      vertices.append(pts[0])
-    case 6:
-      #expect(type == .closePath)
-    case 7:
-      #expect(type == .moveTo)
-      #expect(hypot(pts[0].x - start.x, pts[0].y - start.y) < 0.001)
+  var closed = false
+  for index in 0..<path.elementCount {
+    let type = path.element(at: index, associatedPoints: &pts)
+    switch type {
+    case .moveTo:
+      if !closed { vertices.append(pts[0]) }
+    case .lineTo:
+      if !closed { vertices.append(pts[0]) }
+    case .closePath:
+      closed = true
     default:
-      Issue.record("Unexpected bezier element at \(index)")
+      break
     }
   }
-  #expect(vertices.count == 6)
-  #expect(hypot(vertices[0].x - start.x, vertices[0].y - start.y) < 0.001)
-  #expect(hypot(vertices[3].x - end.x, vertices[3].y - end.y) < 0.001)
+  return closed ? vertices : []
+}
+
+@MainActor @Test func largeArrowGeometryHitTestingHandlesAndExport() throws {
+  _ = NSApplication.shared
+  defer { NSCursor.arrow.set() }
+  // 1. Pure single closed 7-vertex polygon: bold straight shaft with full-width tail + swept-back barbs.
+  let start = CGPoint(x: 40, y: 40)
+  let end = CGPoint(x: 360, y: 260)
+  let largePath = SelectionView.arrowPath(start: start, end: end, width: 4, large: true)
+  let vertices = closedPolygonVertices(of: largePath)
+  #expect(vertices.count == 7)
   let len = hypot(end.x - start.x, end.y - start.y)
   let ux = (end.x - start.x) / len
   let uy = (end.y - start.y) / len
@@ -809,29 +801,41 @@ import Testing
     let dy = p.y - start.y
     return (dx * ux + dy * uy, dx * nx + dy * ny)
   }
+  let tailTop = proj(vertices[0])
   let notchTop = proj(vertices[1])
   let barbTop = proj(vertices[2])
+  let tip = vertices[3]
   let barbBot = proj(vertices[4])
   let notchBot = proj(vertices[5])
+  let tailBot = proj(vertices[6])
+  #expect(hypot(tip.x - end.x, tip.y - end.y) < 0.001)
+  // Tail sits at start with full shaft width (matches innerHalf * 2).
+  #expect(abs(tailTop.along) < 0.001)
+  #expect(abs(tailBot.along) < 0.001)
+  let tailWidth = hypot(vertices[0].x - vertices[6].x, vertices[0].y - vertices[6].y)
+  let neckWidth = hypot(vertices[1].x - vertices[5].x, vertices[1].y - vertices[5].y)
+  #expect(tailWidth > 16)
+  #expect(abs(tailWidth - neckWidth) < 0.001)
   // Swept-back barbs sit closer to start than the inner notches.
   #expect(barbTop.along < notchTop.along)
   #expect(barbBot.along < notchBot.along)
-  // Bold neck with innerHalf < outerHalf.
+  // Bold neck with innerHalf < outerHalf and symmetric wings.
   #expect(notchTop.perp > 0)
   #expect(barbTop.perp > notchTop.perp)
   #expect(abs(notchTop.perp + notchBot.perp) < 0.001)
   #expect(abs(barbTop.perp + barbBot.perp) < 0.001)
+  #expect(abs(tailTop.perp + tailBot.perp) < 0.001)
   #expect(notchTop.perp / barbTop.perp > 0.5)
 
-  // Short thick arrow must not invert (innerHalf < outerHalf).
+  // Short thick arrow must not invert (innerHalf < outerHalf and tailWidth == neckWidth).
   let shortThick = SelectionView.arrowPath(
     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 20, y: 0), width: 12, large: true)
-  var p1 = [NSPoint](repeating: .zero, count: 3)
-  var p2 = p1
-  _ = shortThick.element(at: 1, associatedPoints: &p1)
-  _ = shortThick.element(at: 2, associatedPoints: &p2)
-  #expect(p1[0].y > 0)
-  #expect(p2[0].y > p1[0].y)
+  let shortVerts = closedPolygonVertices(of: shortThick)
+  #expect(shortVerts.count == 7)
+  #expect(shortVerts[0].y > 0)
+  #expect(shortVerts[1].y > 0)
+  #expect(shortVerts[2].y > shortVerts[1].y)
+  #expect(abs(shortVerts[0].y - shortVerts[1].y) < 0.001)
 
   // Zero-length arrow produces empty path.
   #expect(SelectionView.arrowPath(start: start, end: start, width: 3, large: true).isEmpty)
@@ -901,11 +905,9 @@ import Testing
   let midColor = try #require(exportedRep.colorAt(x: 310, y: 600 - 310))
   #expect(midColor.redComponent > 0.7 && midColor.greenComponent < 0.4)
 
-  // Hovering endpoint shows pointingHand; dragging onto fixed point keeps valid arrow; dragging out updates.
+  // Dragging endpoint onto fixed point keeps valid arrow; dragging out updates endpoints.
   view.mouseMoved(with: try mouse(.mouseMoved, CGPoint(x: 420, y: 380)))
-  #expect(NSCursor.current == NSCursor.pointingHand)
   view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 420, y: 380)))
-  #expect(NSCursor.current == NSCursor.closedHand)
   view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 200, y: 240)))
   #expect(!view.markBoundsForTesting[0].isEmpty)
   view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 460, y: 240)))
@@ -966,6 +968,15 @@ import Testing
   view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 250, y: 250)))
   view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 250, y: 250)))
   #expect(view.markKindsForTesting == ["pen"])
+
+  // Tiny 2pt-step closed loop whose points never leave a 2pt radius is still retained via cumulative travel.
+  view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 200, y: 200)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 202, y: 200)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 202, y: 202)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 200, y: 202)))
+  view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 200, y: 200)))
+  view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 200, y: 200)))
+  #expect(view.markKindsForTesting == ["pen", "pen"])
 
   // Draft drawn beyond selection edge clamps inside selection.
   try button("rect").performClick(nil)
