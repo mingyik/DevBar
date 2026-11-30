@@ -7,6 +7,7 @@ import os
 
 @MainActor
 final class PanelController {
+  private static let documentPreviewMinimum = CGSize(width: 420, height: 360)
   lazy var capture = CaptureCoordinator(panel: self)
   let model: PanelModel
   let theme: ThemeManager
@@ -223,14 +224,16 @@ final class PanelController {
     model.page == .doc && !model.dropActive && model.documentDisplay == "preview"
   }
 
-  private func updatePanelResizability(visibleFrame: CGRect) {
+  private func updatePanelResizability(visibleFrame: CGRect, sidebar: CGFloat) {
     let wasResizable = panel.styleMask.contains(.resizable)
     if allowsPreviewResize {
       if !wasResizable {
         panel.styleMask.insert(.resizable)
       }
-      panel.minSize = CGSize(width: 420, height: 360)
       panel.maxSize = visibleFrame.size
+      panel.minSize = CGSize(
+        width: min(floor(visibleFrame.width), ceil(Self.documentPreviewMinimum.width + sidebar)),
+        height: min(visibleFrame.height, Self.documentPreviewMinimum.height))
     } else if wasResizable {
       panel.styleMask.remove(.resizable)
     }
@@ -641,7 +644,10 @@ final class PanelController {
     if keepTrailingEdge, anchorTrailingEdge {
       let availableWidth = panel.frame.maxX - layoutVisible.minX
       if availableWidth > 0 {
-        layoutVisible.size.width = min(layoutVisible.width, availableWidth)
+        let minimumWidth =
+          allowsPreviewResize && model.documentSidebarVisible
+          ? ceil(Self.documentPreviewMinimum.width + PanelLayout.sidebarWidth + 0.7) : 0
+        layoutVisible.size.width = min(layoutVisible.width, max(availableWidth, minimumWidth))
       }
     }
     var size = model.panelSize
@@ -656,8 +662,10 @@ final class PanelController {
       }
       sidebar = model.documentSidebarVisible ? model.documentSidebarWidth + 0.7 : 0
       if allowsPreviewResize, let custom = documentPreviewCustomSize {
-        let customWidth = min(layoutVisible.width, max(420, custom.width + sidebar))
-        let customHeight = min(layoutVisible.height, max(360, custom.height))
+        let customWidth = min(
+          layoutVisible.width, ceil(max(Self.documentPreviewMinimum.width, custom.width) + sidebar))
+        let customHeight = min(
+          layoutVisible.height, max(Self.documentPreviewMinimum.height, custom.height))
         size = CGSize(width: customWidth, height: customHeight)
       } else {
         size = layout.panelSize
@@ -665,7 +673,7 @@ final class PanelController {
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
     }
-    updatePanelResizability(visibleFrame: screenVisible)
+    updatePanelResizability(visibleFrame: screenVisible, sidebar: sidebar)
     let frame: CGRect
     if keepTrailingEdge {
       frame = PanelLayout.clamp(
@@ -683,7 +691,10 @@ final class PanelController {
     layoutAnimationTask?.cancel()
     let currentContentWidth = panel.frame.width - model.documentSidebarPresentationWidth
     let documentContentWidthChanged = abs(currentContentWidth - (frame.width - sidebar)) >= 1
-    let shouldAnimate = animated && !(avoidDocumentContentReflow && documentContentWidthChanged)
+    let meetsResizeMinimum = !allowsPreviewResize || panel.frame.width >= panel.minSize.width
+    let shouldAnimate =
+      animated && meetsResizeMinimum
+      && !(avoidDocumentContentReflow && documentContentWidthChanged)
     guard shouldAnimate, panel.isVisible,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       panel.frame != frame || model.documentSidebarPresentationWidth != sidebar

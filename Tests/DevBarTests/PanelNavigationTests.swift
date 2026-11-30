@@ -862,6 +862,8 @@ import Testing
   #expect(resizePosition(x: bounds.minX + 1, y: bounds.midY) == .left)
   #expect(resizePosition(x: bounds.midX, y: bounds.maxY - 1) == .top)
   #expect(resizePosition(x: bounds.maxX - 1, y: bounds.minY + 1) == .bottomRight)
+  #expect(resizePosition(x: bounds.maxX - 5, y: bounds.minY + 12) == .bottomRight)
+  #expect(resizePosition(x: bounds.minX + 7, y: bounds.midY) == .left)
   #expect(resizePosition(x: bounds.midX, y: bounds.midY) == nil)
 
   let defaultPreviewSize = controller.panel.frame.size
@@ -920,6 +922,47 @@ import Testing
   #expect(controller.panel.maxSize == visible.size)
   #expect(abs(controller.panel.frame.width - defaultPreviewSize.width) < 2)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
+  controller.panel.setFrame(
+    CGRect(
+      x: visible.minX, y: controller.panel.frame.minY, width: 420,
+      height: controller.panel.frame.height), display: true)
+  controller.model.onToggleDocumentSidebar?()
+  #expect(controller.panel.minSize.width >= 420 + controller.model.documentSidebarWidth + 0.7)
+  #expect(controller.panel.frame.width >= controller.panel.minSize.width)
+
+  // Send the same events that a mouse drag delivers to the panel.
+  let panel = controller.panel
+  func sendMouse(_ type: NSEvent.EventType, at point: CGPoint) throws {
+    let event = try #require(
+      NSEvent.mouseEvent(
+        with: type, location: panel.convertPoint(fromScreen: point), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    panel.sendEvent(event)
+  }
+  let beforeDrag = panel.frame
+  let edge = CGPoint(x: beforeDrag.maxX - 7, y: beforeDrag.midY)
+  let wider = CGPoint(x: edge.x + 35, y: edge.y)
+  try sendMouse(.leftMouseDown, at: edge)
+  try sendMouse(.leftMouseDragged, at: wider)
+  try sendMouse(.leftMouseUp, at: wider)
+  #expect(panel.frame.origin == beforeDrag.origin)
+  #expect(panel.frame.width == beforeDrag.width + 35)
+  #expect(panel.frame.height == beforeDrag.height)
+
+  let beforeCorner = panel.frame
+  let corner = CGPoint(x: beforeCorner.maxX - 5, y: beforeCorner.minY + 12)
+  let narrower = CGPoint(x: corner.x - 150, y: corner.y + 30)
+  try sendMouse(.leftMouseDown, at: corner)
+  try sendMouse(.leftMouseDragged, at: narrower)
+  try sendMouse(.leftMouseUp, at: narrower)
+  #expect(panel.frame.minX == beforeCorner.minX)
+  #expect(panel.frame.maxY == beforeCorner.maxY)
+  #expect(panel.frame.width == panel.minSize.width)
+  #expect(panel.frame.height == beforeCorner.height - 30)
+
+  controller.model.onToggleDocumentSidebar?()
+  #expect(controller.panel.minSize.width == 420)
 }
 
 @MainActor @Test func pageTitlesAndSwitchTooltipFollowUnifiedCopy() {

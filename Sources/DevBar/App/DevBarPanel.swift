@@ -1,7 +1,37 @@
 import AppKit
 
+private struct PanelResizeDrag {
+  let position: NSCursor.FrameResizePosition
+  let startFrame: CGRect
+  let startPointer: CGPoint
+
+  func frame(at pointer: CGPoint, minimum: CGSize, maximum: CGSize) -> CGRect {
+    let dx = pointer.x - startPointer.x
+    let dy = pointer.y - startPointer.y
+    var frame = startFrame
+    switch position {
+    case .left, .topLeft, .bottomLeft:
+      frame.size.width = min(maximum.width, max(minimum.width, startFrame.width - dx))
+      frame.origin.x = startFrame.maxX - frame.width
+    case .right, .topRight, .bottomRight:
+      frame.size.width = min(maximum.width, max(minimum.width, startFrame.width + dx))
+    default: break
+    }
+    switch position {
+    case .bottom, .bottomLeft, .bottomRight:
+      frame.size.height = min(maximum.height, max(minimum.height, startFrame.height - dy))
+      frame.origin.y = startFrame.maxY - frame.height
+    case .top, .topLeft, .topRight:
+      frame.size.height = min(maximum.height, max(minimum.height, startFrame.height + dy))
+    default: break
+    }
+    return frame
+  }
+}
+
 @MainActor
 final class DevBarPanel: NSPanel {
+  private var resizeDrag: PanelResizeDrag?
   var onDocumentMode: (() -> Bool)?
   var onDocumentSave: (() -> Bool)?
   var globalCycleOwnsShiftD: (() -> Bool)?
@@ -34,6 +64,7 @@ final class DevBarPanel: NSPanel {
   @objc func hasKeyAppearance() -> Bool { true }
 
   override func sendEvent(_ event: NSEvent) {
+    if handleResizeEvent(event) { return }
     // Scroll views can consume arrows before keyDown reaches the window.
     // Clipboard navigation owns unmodified arrows/return on that page only.
     let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
@@ -43,6 +74,35 @@ final class DevBarPanel: NSPanel {
       return
     }
     super.sendEvent(event)
+  }
+
+  private func handleResizeEvent(_ event: NSEvent) -> Bool {
+    switch event.type {
+    case .leftMouseDown:
+      resizeDrag = nil
+      guard let content = contentView as? PanelContentView else { return false }
+      let point = content.convert(event.locationInWindow, from: nil)
+      guard let region = content.resizeCursorRegions.first(where: { $0.rect.contains(point) })
+      else { return false }
+      resizeDrag = PanelResizeDrag(
+        position: region.position, startFrame: frame,
+        startPointer: convertPoint(toScreen: event.locationInWindow))
+      return true
+    case .leftMouseDragged:
+      guard let drag = resizeDrag else { return false }
+      if styleMask.contains(.resizable) {
+        let pointer = convertPoint(toScreen: event.locationInWindow)
+        let resized = drag.frame(at: pointer, minimum: minSize, maximum: maxSize)
+        if resized != frame { setFrame(resized, display: true) }
+      }
+      return true
+    case .leftMouseUp:
+      guard resizeDrag != nil else { return false }
+      resizeDrag = nil
+      return true
+    default:
+      return false
+    }
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -99,23 +159,35 @@ final class DevBarPanel: NSPanel {
   }
 }
 
-/// Supplies the resize cursors that the borderless frame does not provide.
+/// Shares the resize hit regions between cursor updates and mouse events.
 @MainActor
 final class PanelContentView: NSView {
   var resizeCursorRegions: [(rect: CGRect, position: NSCursor.FrameResizePosition)] {
     guard window?.styleMask.contains(.resizable) == true else { return [] }
-    let edge = min(6, bounds.width / 2, bounds.height / 2)
+    let corner = min(DesignTokens.radiusLarge, bounds.width / 2, bounds.height / 2)
+    let edge = min(8, corner)
     guard edge > 0 else { return [] }
-    let inner = bounds.insetBy(dx: edge, dy: edge)
+    let inner = bounds.insetBy(dx: corner, dy: corner)
+    let right = bounds.maxX - edge
+    let top = bounds.maxY - edge
+    // Extend the diagonal regions along the adjacent edges while keeping
+    // the interior of the corner available to the toolbar.
     return [
       (CGRect(x: bounds.minX, y: inner.minY, width: edge, height: inner.height), .left),
-      (CGRect(x: inner.maxX, y: inner.minY, width: edge, height: inner.height), .right),
+      (CGRect(x: right, y: inner.minY, width: edge, height: inner.height), .right),
       (CGRect(x: inner.minX, y: bounds.minY, width: inner.width, height: edge), .bottom),
-      (CGRect(x: inner.minX, y: inner.maxY, width: inner.width, height: edge), .top),
-      (CGRect(x: bounds.minX, y: bounds.minY, width: edge, height: edge), .bottomLeft),
-      (CGRect(x: inner.maxX, y: bounds.minY, width: edge, height: edge), .bottomRight),
-      (CGRect(x: bounds.minX, y: inner.maxY, width: edge, height: edge), .topLeft),
-      (CGRect(x: inner.maxX, y: inner.maxY, width: edge, height: edge), .topRight),
+      (CGRect(x: inner.minX, y: top, width: inner.width, height: edge), .top),
+      (CGRect(x: bounds.minX, y: bounds.minY, width: corner, height: edge), .bottomLeft),
+      (CGRect(x: inner.maxX, y: bounds.minY, width: corner, height: edge), .bottomRight),
+      (CGRect(x: bounds.minX, y: top, width: corner, height: edge), .topLeft),
+      (CGRect(x: inner.maxX, y: top, width: corner, height: edge), .topRight),
+      (
+        CGRect(x: bounds.minX, y: bounds.minY + edge, width: edge, height: corner - edge),
+        .bottomLeft
+      ),
+      (CGRect(x: right, y: bounds.minY + edge, width: edge, height: corner - edge), .bottomRight),
+      (CGRect(x: bounds.minX, y: inner.maxY, width: edge, height: corner - edge), .topLeft),
+      (CGRect(x: right, y: inner.maxY, width: edge, height: corner - edge), .topRight),
     ]
   }
 
