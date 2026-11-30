@@ -202,8 +202,9 @@ final class PanelController {
         let contentWidth = max(0, self.panel.frame.width - sidebar)
         self.documentPreviewCustomSize = CGSize(
           width: contentWidth, height: self.panel.frame.height)
-        self.model.documentContentWidth = contentWidth
         self.windowUserMoved = true
+        // AppKit has resized the host. Lay out its WebView before drawing this frame.
+        self.host.layoutSubtreeIfNeeded()
       }
     }
     model.onPageChange = { [weak self] in
@@ -645,7 +646,6 @@ final class PanelController {
     }
     var size = model.panelSize
     var sidebar: CGFloat = 0
-    var documentContentWidthChanged = false
     if model.page == .doc, !model.dropActive {
       let layout = PanelLayout.documentPanelSize(
         enlarged: model.enlarged, split: model.documentSplit,
@@ -662,9 +662,6 @@ final class PanelController {
       } else {
         size = layout.panelSize
       }
-      let contentWidth = max(0, size.width - sidebar)
-      documentContentWidthChanged = abs(model.documentContentWidth - contentWidth) >= 0.5
-      if documentContentWidthChanged { model.documentContentWidth = contentWidth }
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
     }
@@ -684,6 +681,8 @@ final class PanelController {
         size: size, visibleFrame: layoutVisible)
     }
     layoutAnimationTask?.cancel()
+    let currentContentWidth = panel.frame.width - model.documentSidebarPresentationWidth
+    let documentContentWidthChanged = abs(currentContentWidth - (frame.width - sidebar)) >= 1
     let shouldAnimate = animated && !(avoidDocumentContentReflow && documentContentWidthChanged)
     guard shouldAnimate, panel.isVisible,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,

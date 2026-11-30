@@ -866,10 +866,33 @@ import Testing
 
   let defaultPreviewSize = controller.panel.frame.size
   var resized = controller.panel.frame
-  resized.size.width += 120
-  resized.size.height += 80
-  controller.panel.setFrame(resized, display: true)
-  try await Task.sleep(for: .milliseconds(60))
+  let webView = controller.webHost.webView
+  for delta in [60.0, -40.0, 120.0] {
+    resized.size.width = defaultPreviewSize.width + delta
+    resized.size.height = defaultPreviewSize.height + delta * 2 / 3
+    controller.panel.setFrame(resized, display: true)
+    let container = try #require(webView.superview)
+    let viewport = container.convert(container.bounds, to: chrome)
+    #expect(abs(viewport.minX - 10) < 1)
+    #expect(abs(chrome.bounds.maxX - viewport.maxX - 10) < 1)
+    #expect(abs(viewport.minY - 10) < 1)
+    #expect(webView.frame == container.bounds)
+    let result = try await webView.evaluateJavaScript(
+      """
+      (() => {
+        const card = document.querySelector('#doc .page-content').getBoundingClientRect();
+        const toolbar = document.querySelector('#doc .doc-floating-actions').getBoundingClientRect();
+        return [innerWidth, innerHeight, innerWidth - card.right, innerHeight - card.bottom,
+                card.right - toolbar.right, card.bottom - toolbar.bottom];
+      })()
+      """
+    )
+    let metrics = try #require(result as? [Double])
+    try #require(metrics.count == 6)
+    #expect(abs(metrics[0] - viewport.width) < 1)
+    #expect(abs(metrics[1] - viewport.height) < 1)
+    #expect(Array(metrics.suffix(4)) == [0, 0, 12, 12])
+  }
   #expect(abs(controller.panel.frame.width - (defaultPreviewSize.width + 120)) < 2)
   #expect(abs(controller.panel.frame.height - (defaultPreviewSize.height + 80)) < 2)
 

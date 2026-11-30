@@ -28,11 +28,9 @@ struct PanelView: View {
     let _ = theme.increaseContrast
     Group {
       if model.page == .doc && !model.dropActive {
-        ZStack(alignment: .leading) {
+        HStack(spacing: 0) {
           documentSidebar(scheme)
           mainColumn(scheme)
-            .frame(width: model.documentContentWidth)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       } else {
