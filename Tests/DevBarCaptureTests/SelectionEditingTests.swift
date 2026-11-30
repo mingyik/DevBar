@@ -818,9 +818,12 @@ import Testing
   #expect(tailWidth > 0)
   #expect(tailWidth < neckWidth * 0.25)
   #expect(headWidth > 2 * neckWidth)
-  // The shoulders spread across the direction of travel at the base of the head.
-  #expect(abs(barbTop.along - notchTop.along) < 0.001)
-  #expect(abs(barbBot.along - notchBot.along) < 0.001)
+  // Both shoulders sweep back toward the tail instead of meeting the shaft at a right angle.
+  let headLength = len - barbTop.along
+  let shoulderSweep = notchTop.along - barbTop.along
+  #expect(shoulderSweep > headLength * 0.1)
+  #expect(shoulderSweep < headLength * 0.2)
+  #expect(abs((notchBot.along - barbBot.along) - shoulderSweep) < 0.001)
   #expect(notchTop.perp > 0)
   #expect(barbTop.perp > notchTop.perp)
   #expect(abs(notchTop.perp + notchBot.perp) < 0.001)

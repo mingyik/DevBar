@@ -509,15 +509,17 @@ final class SelectionView: NSView, NSTextViewDelegate {
       let desiredHead = (16 + width * 5.5) * (1 + min(0.45, length / 500))
       let headLength = min(length * 0.56, desiredHead)
       let headBase = CGPoint(x: end.x - headLength * ux, y: end.y - headLength * uy)
+      let shoulderSweep = headLength * 0.15
+      let neck = CGPoint(x: headBase.x + shoulderSweep * ux, y: headBase.y + shoulderSweep * uy)
       let headHalf = headLength * 0.40
       let neckHalf = headLength * 0.18
       let tailHalf = neckHalf * 0.20
       path.move(to: CGPoint(x: start.x + tailHalf * nx, y: start.y + tailHalf * ny))
-      path.line(to: CGPoint(x: headBase.x + neckHalf * nx, y: headBase.y + neckHalf * ny))
+      path.line(to: CGPoint(x: neck.x + neckHalf * nx, y: neck.y + neckHalf * ny))
       path.line(to: CGPoint(x: headBase.x + headHalf * nx, y: headBase.y + headHalf * ny))
       path.line(to: end)
       path.line(to: CGPoint(x: headBase.x - headHalf * nx, y: headBase.y - headHalf * ny))
-      path.line(to: CGPoint(x: headBase.x - neckHalf * nx, y: headBase.y - neckHalf * ny))
+      path.line(to: CGPoint(x: neck.x - neckHalf * nx, y: neck.y - neckHalf * ny))
       path.line(to: CGPoint(x: start.x - tailHalf * nx, y: start.y - tailHalf * ny))
       path.close()
     } else {
