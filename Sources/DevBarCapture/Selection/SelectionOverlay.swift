@@ -431,7 +431,9 @@ final class SelectionView: NSView, NSTextViewDelegate {
           NSGraphicsContext.restoreGraphicsState()
         }
       } else {
-        mark.path.lineWidth = mark.weight
+        if mark.kind != "arrow" {
+          mark.path.lineWidth = mark.weight
+        }
         if mark.kind == "arrowFilled" {
           mark.color.setFill()
           mark.path.fill()
@@ -497,7 +499,10 @@ final class SelectionView: NSView, NSTextViewDelegate {
     }
   }
 
-  static func arrowPath(start: CGPoint, end: CGPoint, width: CGFloat, large: Bool) -> NSBezierPath {
+  static func arrowPath(
+    start: CGPoint, end: CGPoint, width: CGFloat, large: Bool,
+    headFraction: CGFloat? = nil
+  ) -> NSBezierPath {
     let path = NSBezierPath()
     let length = hypot(end.x - start.x, end.y - start.y)
     guard length > 0.001 else { return path }
@@ -506,8 +511,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
     let nx = -uy
     let ny = ux
     if large {
-      let desiredHead = (16 + width * 5.5) * (1 + min(0.45, length / 500))
-      let headLength = min(length * 0.56, desiredHead)
+      let maxHeadLength = min(88, (16 + width * 5.5) * 1.45)
+      let headLength = min(length * (headFraction ?? (0.11 + width * 0.01)), maxHeadLength)
       let headBase = CGPoint(x: end.x - headLength * ux, y: end.y - headLength * uy)
       let shoulderSweep = headLength * 0.15
       let neck = CGPoint(x: headBase.x + shoulderSweep * ux, y: headBase.y + shoulderSweep * uy)
@@ -526,7 +531,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
       path.lineCapStyle = .round
       path.lineJoinStyle = .round
       let angle = atan2(end.y - start.y, end.x - start.x)
-      let head = min(length * 0.6, max(12, width * 3))
+      let head = min(length * (headFraction ?? (0.16 + width * 0.01)), max(12, width * 3))
+      path.lineWidth = min(width, head / 4)
       let left = CGPoint(x: end.x - head * cos(angle - 0.5), y: end.y - head * sin(angle - 0.5))
       let right = CGPoint(x: end.x - head * cos(angle + 0.5), y: end.y - head * sin(angle + 0.5))
       path.move(to: start)
@@ -889,7 +895,8 @@ final class SelectionView: NSView, NSTextViewDelegate {
       NSColor.labelColor.setStroke()
       if isArrow {
         let path = Self.arrowPath(
-          start: CGPoint(x: 3, y: 3), end: CGPoint(x: 21, y: 21), width: 2, large: index == 0)
+          start: CGPoint(x: 3, y: 3), end: CGPoint(x: 21, y: 21), width: 2, large: index == 0,
+          headFraction: index == 0 ? 0.56 : 0.6)
         if index == 0 {
           path.fill()
         } else {

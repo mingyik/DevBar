@@ -782,6 +782,35 @@ import Testing
   return closed ? vertices : []
 }
 
+@MainActor @Test func arrowHeadsGrowUniformlyAndStopAtTheirSizeLimits() {
+  func arrow(length: CGFloat, large: Bool) -> NSBezierPath {
+    SelectionView.arrowPath(start: .zero, end: CGPoint(x: length, y: 0), width: 3, large: large)
+  }
+
+  let filledWidths = [80.0, 160, 240].map { arrow(length: $0, large: true).bounds.height }
+  #expect(filledWidths[0] > 0)
+  #expect(abs(filledWidths[1] - filledWidths[0] * 2) < 0.001)
+  #expect(abs(filledWidths[2] - filledWidths[0] * 3) < 0.001)
+  let mediumFilled = arrow(length: 240, large: true)
+  let longFilled = arrow(length: 600, large: true)
+  let longerFilled = arrow(length: 900, large: true)
+  #expect(mediumFilled.bounds.height < longFilled.bounds.height)
+  #expect(longFilled.bounds.height == longerFilled.bounds.height)
+  #expect(longFilled.bounds.width < longerFilled.bounds.width)
+  let narrowTail = closedPolygonVertices(of: mediumFilled)[0].y
+  let fullSizeTail = closedPolygonVertices(of: longFilled)[0].y
+  #expect(narrowTail < fullSizeTail)
+  #expect(fullSizeTail == closedPolygonVertices(of: longerFilled)[0].y)
+
+  let shortOpen = arrow(length: 20, large: false)
+  let mediumOpen = arrow(length: 40, large: false)
+  let longOpen = arrow(length: 80, large: false)
+  #expect(abs(mediumOpen.bounds.height - shortOpen.bounds.height * 2) < 0.001)
+  #expect(shortOpen.lineWidth < longOpen.lineWidth)
+  #expect(longOpen.lineWidth == 3)
+  #expect(longOpen.bounds.height == arrow(length: 160, large: false).bounds.height)
+}
+
 @MainActor @Test func largeArrowGeometryHitTestingHandlesAndExport() throws {
   _ = NSApplication.shared
   defer { NSCursor.arrow.set() }
