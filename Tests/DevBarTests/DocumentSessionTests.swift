@@ -221,3 +221,28 @@ import Testing
   #expect(restored.drafts.isEmpty)
   #expect(!FileManager.default.fileExists(atPath: asset.path))
 }
+
+@MainActor
+@Test func renamingInactiveDraftRecreatesMissingCache() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let session = DocumentSession(defaults: defaults, draftRoot: root)
+  let draft = try #require(session.stashDraft(["text": "body"]))
+  let entry = try #require(session.sidebarEntries(dirty: false).first)
+  try FileManager.default.removeItem(at: root.appending(path: draft.id))
+  #expect(try session.rename(entry, to: "新的名称") == "新的名称.md")
+  let restored = DocumentSession(defaults: defaults, draftRoot: root)
+  #expect(restored.drafts.first?.fileName == "新的名称.md")
+  #expect(restored.drafts.first?.text == "body")
+}
+
+@MainActor
+@Test func renamingInactiveDraftWorksWithoutPersistentCache() throws {
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let session = DocumentSession(defaults: defaults)
+  let draft = try #require(session.stashDraft(["text": "body"]))
+  let entry = try #require(session.sidebarEntries(dirty: false).first)
+  #expect(try session.rename(entry, to: "新的名称") == "新的名称.md")
+  #expect(session.draft(id: draft.id)?.fileName == "新的名称.md")
+}

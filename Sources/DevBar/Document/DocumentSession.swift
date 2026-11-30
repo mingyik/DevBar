@@ -175,6 +175,10 @@ final class DocumentSession {
       fileName: name, docMode: snapshot["docMode"] as? String ?? "markdown",
       modeLocked: snapshot["modeLocked"] as? Bool ?? false,
       display: snapshot["display"] as? String ?? "preview")
+    try storeDraft(text, metadata: metadata, in: folder)
+  }
+
+  private func storeDraft(_ text: String, metadata: DraftMetadata, in folder: URL) throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Data(text.utf8).write(to: folder.appending(path: "draft.md"), options: .atomic)
     try JSONEncoder().encode(metadata).write(
@@ -477,12 +481,13 @@ final class DocumentSession {
     if entry.selected {
       activeDraftName = fileName
     } else if let oldDraft {
-      let folder = cacheRoot.appending(path: oldDraft.id)
-      let metadata = DraftMetadata(
-        fileName: fileName, docMode: oldDraft.docMode,
-        modeLocked: oldDraft.modeLocked, display: oldDraft.display)
-      try JSONEncoder().encode(metadata).write(
-        to: folder.appending(path: "meta.json"), options: .atomic)
+      if cachesDrafts {
+        let folder = cacheRoot.appending(path: oldDraft.id)
+        let metadata = DraftMetadata(
+          fileName: fileName, docMode: oldDraft.docMode,
+          modeLocked: oldDraft.modeLocked, display: oldDraft.display)
+        try storeDraft(oldDraft.text, metadata: metadata, in: folder)
+      }
       replaceDraft(oldDraft, name: fileName, url: nil)
     }
     return fileName

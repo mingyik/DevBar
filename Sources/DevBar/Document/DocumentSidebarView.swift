@@ -134,6 +134,9 @@ private struct DocumentSidebarRow: View {
           .font(.system(size: 13))
           .focused($nameFocused)
           .onAppear { nameFocused = true }
+          .onChange(of: nameFocused) { _, focused in
+            if !focused { editing = false }
+          }
           .onExitCommand { editing = false }
           .onSubmit {
             editing = false
