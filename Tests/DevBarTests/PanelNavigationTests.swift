@@ -841,7 +841,8 @@ import Testing
         """
         (() => {
           const page = document.querySelector('#doc .page-content');
-          if (!window.__devbar || !page) return null;
+          if (!window.__devbar || !page || page.getBoundingClientRect().width === 0)
+            return null;
           return page.querySelector('.source').hidden
             && !page.querySelector('.preview').hidden
             && !page.classList.contains('split');
