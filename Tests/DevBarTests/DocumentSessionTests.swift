@@ -246,3 +246,51 @@ import Testing
   #expect(try session.rename(entry, to: "新的名称") == "新的名称.md")
   #expect(session.draft(id: draft.id)?.fileName == "新的名称.md")
 }
+
+@MainActor
+@Test func savingInactiveDraftKeepsActiveFileAndRetainsCacheOnFailure() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let cache = root.appending(path: "drafts")
+  let blocked = root.appending(path: "blocked.md")
+  try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let session = DocumentSession(defaults: defaults, draftRoot: cache)
+  let path = "assets/image.png"
+  let text = "![](\(path))"
+  let draft = try #require(session.stashDraft(["text": text]))
+  let source = cache.appending(path: draft.id)
+  let original = try DocumentAssets.assetFolder(in: source).appending(path: "image.png")
+  try Data([1, 2, 3]).write(to: original)
+
+  let active = root.appending(path: "active.md")
+  try Data("# Active".utf8).write(to: active)
+  session.adopt(try await session.read(active).get())
+  let activeID = session.documentID
+  let references = [
+    DocumentAssetReference(path: path, range: NSRange(location: 4, length: path.count))
+  ]
+
+  let failed = await session.save(text, saveAs: true, references: references, draft: draft) {
+    blocked
+  }
+  #expect(failed == .failed)
+  #expect(session.draft(id: draft.id)?.text == text)
+  #expect(FileManager.default.fileExists(atPath: original.path))
+  #expect(!FileManager.default.fileExists(atPath: root.appending(path: path).path))
+
+  let destination = root.appending(path: "saved.md")
+  let outcome = await session.save(text, saveAs: true, references: references, draft: draft) {
+    destination
+  }
+  guard case .saved(let saved) = outcome else {
+    Issue.record("Failed to save inactive draft")
+    return
+  }
+  #expect(saved.url == destination)
+  #expect(session.url == active)
+  #expect(session.documentID == activeID)
+  #expect(session.draft(id: draft.id) == nil)
+  #expect(!FileManager.default.fileExists(atPath: source.path))
+  #expect(try Data(contentsOf: root.appending(path: path)) == Data([1, 2, 3]))
+}

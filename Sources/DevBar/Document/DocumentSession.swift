@@ -333,7 +333,7 @@ final class DocumentSession {
 
   func save(
     _ text: String, saveAs: Bool, references: [DocumentAssetReference] = [],
-    draft: DocumentDraft? = nil
+    draft: DocumentDraft? = nil, chooseDestination: (() -> URL?)? = nil
   ) async -> DocumentSaveOutcome {
     guard !saveInProgress else { return .failed }
     saveInProgress = true
@@ -345,10 +345,11 @@ final class DocumentSession {
       target = originalURL
       checksExisting = true
     } else {
-      guard
-        let chosen = chooseSaveLocation(
-          originalURL: originalURL, name: draft?.fileName ?? activeDraftName)
-      else { return .canceled }
+      let pick =
+        chooseDestination ?? { [self] in
+          chooseSaveLocation(originalURL: originalURL, name: draft?.fileName ?? activeDraftName)
+        }
+      guard let chosen = pick() else { return .canceled }
       target = chosen
       checksExisting = false
     }
