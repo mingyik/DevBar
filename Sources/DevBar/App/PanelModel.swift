@@ -85,8 +85,8 @@ final class PanelModel {
   var dropActive = false
   var dropDocument = false
   var documentSidebarVisible = false
-  var documentSplit = false
-  var documentDisplay = "split"
+  var documentDisplay = "preview"
+  var documentSplit: Bool { documentDisplay == "split" }
   var documentDirty = false
   var documentSplitButtonTarget: String {
     documentDisplay == "preview" ? "split" : "preview"

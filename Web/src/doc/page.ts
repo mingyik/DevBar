@@ -45,7 +45,7 @@ export class DocPage {
   private mode: DocMode = "markdown";
   private languageMode: DocMode = "markdown";
   private locked = false;
-  private display: DisplayMode = "split";
+  private display: DisplayMode = "preview";
   private savedText = "";
   private documentID: string | null = null;
   private previewAllowed = true;
@@ -545,12 +545,12 @@ export class DocPage {
           : [],
       ),
     });
+    const storedDisplay = state.display ?? state.view;
     this.display = !this.previewAllowed
       ? "source"
-      : state.display === "preview" ||
-          (!state.display && state.view === "preview")
-        ? "preview"
-        : "split";
+      : storedDisplay === "source" || storedDisplay === "split"
+        ? "split"
+        : "preview";
     this.savedText =
       typeof state.savedText === "string"
         ? state.savedText

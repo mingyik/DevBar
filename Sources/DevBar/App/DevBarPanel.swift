@@ -99,6 +99,34 @@ final class DevBarPanel: NSPanel {
   }
 }
 
+/// Supplies the resize cursors that the borderless frame does not provide.
+@MainActor
+final class PanelContentView: NSView {
+  var resizeCursorRegions: [(rect: CGRect, position: NSCursor.FrameResizePosition)] {
+    guard window?.styleMask.contains(.resizable) == true else { return [] }
+    let edge = min(6, bounds.width / 2, bounds.height / 2)
+    guard edge > 0 else { return [] }
+    let inner = bounds.insetBy(dx: edge, dy: edge)
+    return [
+      (CGRect(x: bounds.minX, y: inner.minY, width: edge, height: inner.height), .left),
+      (CGRect(x: inner.maxX, y: inner.minY, width: edge, height: inner.height), .right),
+      (CGRect(x: inner.minX, y: bounds.minY, width: inner.width, height: edge), .bottom),
+      (CGRect(x: inner.minX, y: inner.maxY, width: inner.width, height: edge), .top),
+      (CGRect(x: bounds.minX, y: bounds.minY, width: edge, height: edge), .bottomLeft),
+      (CGRect(x: inner.maxX, y: bounds.minY, width: edge, height: edge), .bottomRight),
+      (CGRect(x: bounds.minX, y: inner.maxY, width: edge, height: edge), .topLeft),
+      (CGRect(x: inner.maxX, y: inner.maxY, width: edge, height: edge), .topRight),
+    ]
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    for (rect, position) in resizeCursorRegions {
+      addCursorRect(rect, cursor: .frameResize(position: position, directions: .all))
+    }
+  }
+}
+
 /// Keeps Liquid Glass in its active appearance without stealing key focus from the main panel.
 @MainActor
 final class ClipboardPreviewPanel: NSPanel {

@@ -356,12 +356,13 @@ import Testing
   }
   host.showScreen("doc")
   host.importFile(text: "# Initial", name: "note.md", document: true)
+  host.setDocumentDisplay("source")
   for _ in 0..<100 {
     if await host.documentText() == "# Initial" { break }
     try? await Task.sleep(for: .milliseconds(50))
   }
 
-  // 1. Edit -> Preview -> Split -> Edit preserves text, visibility, and equal pane widths.
+  // Move from source to preview and verify both panes when entering split.
   _ = try await host.webView.evaluateJavaScript(
     """
     (() => {
@@ -425,10 +426,10 @@ import Testing
     """)
   #expect(equalWidth, "Widths: \(String(describing: widths))")
 
-  host.cycleDocumentMode()  // split -> source
+  host.cycleDocumentMode()  // split -> preview
   for _ in 0..<100 {
     if (try? await host.webView.evaluateJavaScript(
-      "document.querySelector('#doc .preview')?.hidden === true"
+      "document.querySelector('#doc .source')?.hidden === true && document.querySelector('#doc .preview')?.hidden === false"
     )) as? Bool == true {
       break
     }
@@ -589,18 +590,16 @@ import Testing
   let webView = controller.webHost.webView
   controller.webHost.importFile(text: "# Single window", name: "note.md", document: true)
   let visible = try #require(controller.panel.screen?.visibleFrame)
-  var initialFrame = controller.panel.frame
-  initialFrame.size.width = min(initialFrame.width, floor(visible.width * 0.6))
-  func toolbarCornerOnScreen() async throws -> CGPoint {
+  func toolbarCornerOnScreen() async throws -> CGPoint? {
     let result = try await webView.evaluateJavaScript(
       """
       (() => {
         const rect = document.querySelector('#doc .doc-floating-actions').getBoundingClientRect();
-        return [rect.right, rect.bottom];
+        return rect.width > 0 && rect.height > 0 ? [rect.right, rect.bottom] : [];
       })()
       """)
     let coordinates = try #require(result as? [Double])
-    try #require(coordinates.count == 2)
+    guard coordinates.count == 2 else { return nil }
     let webFrame = controller.panel.convertToScreen(webView.convert(webView.bounds, to: nil))
     return CGPoint(x: webFrame.minX + coordinates[0], y: webFrame.maxY - coordinates[1])
   }
@@ -608,7 +607,7 @@ import Testing
     var previous: CGPoint?
     for _ in 0..<100 {
       let current = try await toolbarCornerOnScreen()
-      if let previous,
+      if let current, let previous,
         abs(current.x - previous.x) < 0.5,
         abs(current.y - previous.y) < 0.5
       {
@@ -617,7 +616,7 @@ import Testing
       previous = current
       try await Task.sleep(for: .milliseconds(20))
     }
-    return try await toolbarCornerOnScreen()
+    return try #require(await toolbarCornerOnScreen())
   }
   func waitForLayoutSettled() async throws {
     var previous = controller.panel.frame
@@ -643,9 +642,17 @@ import Testing
       try await Task.sleep(for: .milliseconds(10))
     }
   }
-  for originX in [visible.maxX - initialFrame.width, visible.minX] {
-    initialFrame.origin.x = originX
-    controller.panel.setFrame(initialFrame, display: true)
+  for alignRight in [true, false] {
+    controller.webHost.setDocumentDisplay("split")
+    for _ in 0..<100 {
+      if controller.model.documentSplit { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(controller.model.documentSplit)
+    try await waitForLayoutSettled()
+    let frame = controller.panel.frame
+    let originX = alignRight ? visible.maxX - frame.width : visible.minX
+    controller.panel.setFrameOrigin(CGPoint(x: originX, y: frame.minY))
     try await Task.sleep(for: .milliseconds(100))
     let toolbarCorner = try await waitForToolbarCornerStable()
     for mode in ["preview", "split", "preview"] {
@@ -659,7 +666,7 @@ import Testing
       try await waitForLayoutSettled()
       _ = try await waitForToolbarCornerStable()
       for _ in 0..<10 {
-        let current = try await toolbarCornerOnScreen()
+        let current = try #require(await toolbarCornerOnScreen())
         #expect(abs(current.x - toolbarCorner.x) < 1)
         #expect(abs(current.y - toolbarCorner.y) < 1)
         try await Task.sleep(for: .milliseconds(20))
@@ -803,10 +810,12 @@ import Testing
 @MainActor @Test func documentModeButtonTogglesBetweenSplitAndPreview() {
   let defaults = UserDefaults(suiteName: "devbar.doc.split.\(UUID())")!
   let model = PanelModel(defaults: defaults)
-  #expect(model.documentDisplay == "split")
-  #expect(model.documentSplitButtonTarget == "preview")
-  model.documentDisplay = "preview"
+  #expect(model.documentDisplay == "preview")
+  #expect(!model.documentSplit)
   #expect(model.documentSplitButtonTarget == "split")
+  model.documentDisplay = "split"
+  #expect(model.documentSplit)
+  #expect(model.documentSplitButtonTarget == "preview")
   model.documentDisplay = "source"
   #expect(model.documentSplitButtonTarget == "preview")
 }
@@ -825,19 +834,35 @@ import Testing
   controller.show(anchor: nil, activateApplication: false)
   defer { controller.dismiss() }
 
-  let webView = controller.webHost.webView
+  var firstDisplay: Bool?
   for _ in 0..<200 {
-    if (try? await webView.evaluateJavaScript("!!window.__devbar")) as? Bool == true { break }
+    firstDisplay =
+      (try? await controller.webHost.webView.evaluateJavaScript(
+        """
+        (() => {
+          const page = document.querySelector('#doc .page-content');
+          if (!window.__devbar || !page) return null;
+          return page.querySelector('.source').hidden
+            && !page.querySelector('.preview').hidden
+            && !page.classList.contains('split');
+        })()
+        """)) as? Bool
+    if firstDisplay != nil { break }
     try await Task.sleep(for: .milliseconds(25))
   }
-
-  controller.webHost.setDocumentDisplay("preview")
-  for _ in 0..<100 {
-    if controller.model.documentDisplay == "preview" { break }
-    try await Task.sleep(for: .milliseconds(20))
-  }
+  #expect(firstDisplay == true)
   #expect(controller.model.documentDisplay == "preview")
+  #expect(!controller.model.documentSplit)
   #expect(controller.panel.styleMask.contains(.resizable))
+  let chrome = try #require(controller.panel.contentView as? PanelContentView)
+  let bounds = chrome.bounds
+  func resizePosition(x: CGFloat, y: CGFloat) -> NSCursor.FrameResizePosition? {
+    chrome.resizeCursorRegions.first { $0.rect.contains(CGPoint(x: x, y: y)) }?.position
+  }
+  #expect(resizePosition(x: bounds.minX + 1, y: bounds.midY) == .left)
+  #expect(resizePosition(x: bounds.midX, y: bounds.maxY - 1) == .top)
+  #expect(resizePosition(x: bounds.maxX - 1, y: bounds.minY + 1) == .bottomRight)
+  #expect(resizePosition(x: bounds.midX, y: bounds.midY) == nil)
 
   let defaultPreviewSize = controller.panel.frame.size
   var resized = controller.panel.frame
@@ -855,14 +880,21 @@ import Testing
   }
   #expect(controller.model.documentDisplay == "split")
   #expect(!controller.panel.styleMask.contains(.resizable))
+  #expect(chrome.resizeCursorRegions.isEmpty)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
 
+  let visible = try #require(controller.panel.screen?.visibleFrame)
+  var nearLeft = controller.panel.frame
+  nearLeft.origin.x = visible.minX
+  nearLeft.size.width = min(visible.width, defaultPreviewSize.width + 40)
+  controller.panel.setFrame(nearLeft, display: true)
   controller.webHost.setDocumentDisplay("preview")
   for _ in 0..<100 {
     if controller.model.documentDisplay == "preview" { break }
     try await Task.sleep(for: .milliseconds(20))
   }
   #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(controller.panel.maxSize == visible.size)
   #expect(abs(controller.panel.frame.width - defaultPreviewSize.width) < 2)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
 }

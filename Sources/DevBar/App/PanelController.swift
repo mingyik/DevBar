@@ -15,7 +15,6 @@ final class PanelController {
   let storage = StorageSettings()
   let clipboard: ClipboardController
   let documents: DocumentSession
-  private var documentMode = "split"
   private var documentPreviewCustomSize: CGSize?
   private var openGeneration = 0
   private var documentAlertVisible = false
@@ -224,14 +223,18 @@ final class PanelController {
   }
 
   private func updatePanelResizability(visibleFrame: CGRect) {
+    let wasResizable = panel.styleMask.contains(.resizable)
     if allowsPreviewResize {
-      if !panel.styleMask.contains(.resizable) {
+      if !wasResizable {
         panel.styleMask.insert(.resizable)
       }
       panel.minSize = CGSize(width: 420, height: 360)
       panel.maxSize = visibleFrame.size
-    } else if panel.styleMask.contains(.resizable) {
+    } else if wasResizable {
       panel.styleMask.remove(.resizable)
+    }
+    if wasResizable != allowsPreviewResize, let contentView = panel.contentView {
+      panel.invalidateCursorRects(for: contentView)
     }
   }
 
@@ -564,7 +567,7 @@ final class PanelController {
   }
 
   private func installChrome() {
-    let container = NSView()
+    let container = PanelContentView()
     panel.contentView = container
     panel.isMovableByWindowBackground = [.doc, .json].contains(model.page)
     host.sizingOptions = []
@@ -631,7 +634,8 @@ final class PanelController {
       && (([.doc, .json].contains(model.page) && windowUserMoved)
         || (anchorTrailingEdge && model.page == .doc))
     let layoutScreen = keepTrailingEdge ? panel.screen : nil
-    var layoutVisible = layoutScreen?.visibleFrame ?? placed.visible
+    let screenVisible = layoutScreen?.visibleFrame ?? placed.visible
+    var layoutVisible = screenVisible
     let layoutFrame = layoutScreen?.frame ?? placed.screenFrame
     if keepTrailingEdge, anchorTrailingEdge {
       let availableWidth = panel.frame.maxX - layoutVisible.minX
@@ -664,7 +668,7 @@ final class PanelController {
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
     }
-    updatePanelResizability(visibleFrame: layoutVisible)
+    updatePanelResizability(visibleFrame: screenVisible)
     let frame: CGRect
     if keepTrailingEdge {
       frame = PanelLayout.clamp(
@@ -732,16 +736,14 @@ final class PanelController {
   private func handleDocumentMode(
     _ mode: String, text _: String, docMode _: String, documentID: String?
   ) async {
-    let resolved = ["source", "preview", "split"].contains(mode) ? mode : "split"
+    let resolved = ["source", "preview", "split"].contains(mode) ? mode : "preview"
     guard documentID == documents.documentID else { return }
-    let changed = documentMode != resolved
+    let changed = model.documentDisplay != resolved
     let hadCustomPreviewSize = documentPreviewCustomSize != nil
     if resolved != "preview" {
       documentPreviewCustomSize = nil
     }
-    documentMode = resolved
     model.documentDisplay = resolved
-    model.documentSplit = resolved == "split"
     if changed || hadCustomPreviewSize {
       reposition(animated: false, anchorTrailingEdge: true)
     }
@@ -815,14 +817,12 @@ final class PanelController {
       model.page = .doc
       let opensInPreview = previewMarkdown && opened.mode == .markdown
       if opensInPreview {
-        documentMode = "preview"
+        model.documentDisplay = "preview"
       } else if opened.mode == nil {
-        documentMode = "source"
+        model.documentDisplay = "source"
       }
       if revealSidebar { model.documentSidebarVisible = true }
       webHost.importDocument(opened, display: opensInPreview ? "preview" : nil)
-      model.documentDisplay = documentMode
-      model.documentSplit = documentMode == "split"
       reposition(animated: false)
     }
   }
@@ -839,9 +839,7 @@ final class PanelController {
 
     model.page = .doc
     model.toast = ""
-    documentMode = draft.display
     model.documentDisplay = draft.display
-    model.documentSplit = draft.display == "split"
     reposition(animated: false)
   }
 

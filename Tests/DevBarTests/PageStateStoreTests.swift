@@ -67,7 +67,7 @@ import Testing
   }
   #expect(ready1)
   host.showScreen("doc")
-  let initialSplitMode = await waitUntil {
+  let initialPreviewMode = await waitUntil {
     (try? await host.webView.evaluateJavaScript(
       """
       (() => {
@@ -76,14 +76,21 @@ import Testing
         const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
         return !!v && v.state.doc.toString() === ''
-          && c?.classList.contains('split') === true
-          && s?.hidden === false && p?.hidden === false;
+          && c?.classList.contains('split') === false
+          && s?.hidden === true && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
-  #expect(initialSplitMode)
+  #expect(initialPreviewMode)
 
   host.importFile(text: "# Session Title", name: "note.md", document: true)
+  host.setDocumentDisplay("split")
+  let splitEntered = await waitUntil {
+    (try? await host.webView.evaluateJavaScript(
+      "document.querySelector('#doc .page-content')?.classList.contains('split') === true"
+    )) as? Bool == true
+  }
+  try #require(splitEntered)
   host.toggleDocumentMode()
   let previewEntered = await waitUntil {
     (try? await host.webView.evaluateJavaScript(
@@ -125,7 +132,7 @@ import Testing
   let restartedStore = ScreenStateStore(directory: root, inMemory: true)
   let restartedHost = WebHost(theme: theme, webRoot: webDist, store: restartedStore)
   restartedHost.setPanelVisible(true)
-  let restartedEmptySplit = await waitUntil {
+  let restartedEmptyPreview = await waitUntil {
     (try? await restartedHost.webView.evaluateJavaScript(
       """
       (() => {
@@ -135,12 +142,12 @@ import Testing
         const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
         return !!v && v.state.doc.toString() === ''
-          && c?.classList.contains('split') === true
-          && s?.hidden === false && p?.hidden === false;
+          && c?.classList.contains('split') === false
+          && s?.hidden === true && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
-  #expect(restartedEmptySplit)
+  #expect(restartedEmptyPreview)
 }
 
 @MainActor private func waitUntil(
