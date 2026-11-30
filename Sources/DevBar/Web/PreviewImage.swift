@@ -1,4 +1,5 @@
 import AppKit
+import DevBarCapture
 import WebKit
 import os
 
@@ -109,11 +110,8 @@ import os
     try? await Task.sleep(for: .milliseconds(200))
     let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     do {
-      let bitmap = try await tiledSnapshot(
-        view, width: width, height: height, pixels: pixels, scale: scale)
-      guard let data = bitmap.representation(using: .png, properties: [:]) else {
-        return #"{"status":"failed"}"#
-      }
+      let data = try CaptureFileWriter.encode(
+        await tiledSnapshot(view, width: width, height: height, pixels: pixels, scale: scale))
       let folder =
         directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
       let file = Self.destination(directory: folder, now: Date()) {
@@ -124,7 +122,7 @@ import os
       savedPaths.insert(file.path)
       lastSavedPath = file.path
       logger.notice(
-        "previewImage px=\(bitmap.pixelsWide, privacy: .public)x\(bitmap.pixelsHigh, privacy: .public) bytes=\(data.count, privacy: .public)"
+        "previewImage px=\(pixels.0, privacy: .public)x\(pixels.1, privacy: .public) bytes=\(data.count, privacy: .public)"
       )
       return BridgeJSON.object(["status": .string("saved"), "path": .string(file.path)]).canonical()
     } catch {
@@ -141,7 +139,7 @@ import os
   private func tiledSnapshot(
     _ view: WKWebView, width: Double, height: Double,
     pixels: (Int, Int), scale: CGFloat
-  ) async throws -> NSBitmapImageRep {
+  ) async throws -> CGImage {
     guard let viewport = try await view.evaluateJavaScript("window.innerHeight") as? Double,
       viewport > 0
     else { throw SnapshotError.invalidViewport }
@@ -178,7 +176,7 @@ import os
       top += tileHeight
     }
     guard let image = context.makeImage() else { throw SnapshotError.allocation }
-    return NSBitmapImageRep(cgImage: image)
+    return image
   }
 
   func reveal(path: String) {
