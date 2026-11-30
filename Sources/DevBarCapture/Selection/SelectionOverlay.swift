@@ -508,19 +508,16 @@ final class SelectionView: NSView, NSTextViewDelegate {
     if large {
       let desiredHead = (16 + width * 5.5) * (1 + min(0.45, length / 500))
       let headLength = min(length * 0.56, desiredHead)
-      let barbBack = headLength
-      let notchBack = headLength * 0.82
-      let outerHalf = headLength * 0.48
-      let innerHalf = headLength * 0.25
-      let tailHalf = innerHalf
-      let barbBase = CGPoint(x: end.x - barbBack * ux, y: end.y - barbBack * uy)
-      let notchBase = CGPoint(x: end.x - notchBack * ux, y: end.y - notchBack * uy)
+      let headBase = CGPoint(x: end.x - headLength * ux, y: end.y - headLength * uy)
+      let headHalf = headLength * 0.40
+      let neckHalf = headLength * 0.18
+      let tailHalf = neckHalf * 0.20
       path.move(to: CGPoint(x: start.x + tailHalf * nx, y: start.y + tailHalf * ny))
-      path.line(to: CGPoint(x: notchBase.x + innerHalf * nx, y: notchBase.y + innerHalf * ny))
-      path.line(to: CGPoint(x: barbBase.x + outerHalf * nx, y: barbBase.y + outerHalf * ny))
+      path.line(to: CGPoint(x: headBase.x + neckHalf * nx, y: headBase.y + neckHalf * ny))
+      path.line(to: CGPoint(x: headBase.x + headHalf * nx, y: headBase.y + headHalf * ny))
       path.line(to: end)
-      path.line(to: CGPoint(x: barbBase.x - outerHalf * nx, y: barbBase.y - outerHalf * ny))
-      path.line(to: CGPoint(x: notchBase.x - innerHalf * nx, y: notchBase.y - innerHalf * ny))
+      path.line(to: CGPoint(x: headBase.x - headHalf * nx, y: headBase.y - headHalf * ny))
+      path.line(to: CGPoint(x: headBase.x - neckHalf * nx, y: headBase.y - neckHalf * ny))
       path.line(to: CGPoint(x: start.x - tailHalf * nx, y: start.y - tailHalf * ny))
       path.close()
     } else {

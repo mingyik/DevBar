@@ -785,7 +785,7 @@ import Testing
 @MainActor @Test func largeArrowGeometryHitTestingHandlesAndExport() throws {
   _ = NSApplication.shared
   defer { NSCursor.arrow.set() }
-  // 1. Pure single closed 7-vertex polygon: bold straight shaft with full-width tail + swept-back barbs.
+  // 1. A closed polygon with a fine tail, widening shaft, and a broad triangular head.
   let start = CGPoint(x: 40, y: 40)
   let end = CGPoint(x: 360, y: 260)
   let largePath = SelectionView.arrowPath(start: start, end: end, width: 4, large: true)
@@ -809,27 +809,25 @@ import Testing
   let notchBot = proj(vertices[5])
   let tailBot = proj(vertices[6])
   #expect(hypot(tip.x - end.x, tip.y - end.y) < 0.001)
-  // Tail sits at start with full shaft width (matches innerHalf * 2).
+  // Tail sits at the start and remains visibly thinner than the neck.
   #expect(abs(tailTop.along) < 0.001)
   #expect(abs(tailBot.along) < 0.001)
   let tailWidth = hypot(vertices[0].x - vertices[6].x, vertices[0].y - vertices[6].y)
   let neckWidth = hypot(vertices[1].x - vertices[5].x, vertices[1].y - vertices[5].y)
   let headWidth = hypot(vertices[2].x - vertices[4].x, vertices[2].y - vertices[4].y)
   #expect(tailWidth > 0)
-  #expect(abs(tailWidth - neckWidth) < 0.001)
-  #expect(headWidth / tailWidth > 1.6 && headWidth / tailWidth < 2.2)
-  // Swept-back barbs sit closer to start than the inner notches.
-  #expect(barbTop.along < notchTop.along)
-  #expect(barbBot.along < notchBot.along)
-  // Bold neck with innerHalf < outerHalf and symmetric wings.
+  #expect(tailWidth < neckWidth * 0.25)
+  #expect(headWidth > 2 * neckWidth)
+  // The shoulders spread across the direction of travel at the base of the head.
+  #expect(abs(barbTop.along - notchTop.along) < 0.001)
+  #expect(abs(barbBot.along - notchBot.along) < 0.001)
   #expect(notchTop.perp > 0)
   #expect(barbTop.perp > notchTop.perp)
   #expect(abs(notchTop.perp + notchBot.perp) < 0.001)
   #expect(abs(barbTop.perp + barbBot.perp) < 0.001)
   #expect(abs(tailTop.perp + tailBot.perp) < 0.001)
-  #expect(notchTop.perp / barbTop.perp > 0.5)
 
-  // Short thick arrow must not invert (innerHalf < outerHalf and tailWidth == neckWidth).
+  // A short thick arrow keeps its taper without inverting.
   let shortThick = SelectionView.arrowPath(
     start: CGPoint(x: 0, y: 0), end: CGPoint(x: 20, y: 0), width: 12, large: true)
   let shortVerts = closedPolygonVertices(of: shortThick)
@@ -837,7 +835,7 @@ import Testing
   #expect(shortVerts[0].y > 0)
   #expect(shortVerts[1].y > 0)
   #expect(shortVerts[2].y > shortVerts[1].y)
-  #expect(abs(shortVerts[0].y - shortVerts[1].y) < 0.001)
+  #expect(shortVerts[0].y < shortVerts[1].y)
 
   // Zero-length arrow produces empty path.
   #expect(SelectionView.arrowPath(start: start, end: start, width: 3, large: true).isEmpty)
