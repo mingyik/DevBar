@@ -137,6 +137,7 @@ enum Strings {
   static let documentRename = "重命名"
   static let documentRevealOriginal = "显示原文件"
   static let documentSaveAs = "另存为"
+  static let documentImageNeedsEditor = "请在 Markdown 编辑区导入图片"
   static let documentActionFailed = "文稿操作失败"
   static let documentRemoveFromList = "移出列表"
   static let documentDeleteDraft = "删除草稿"

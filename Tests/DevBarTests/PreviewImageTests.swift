@@ -117,3 +117,103 @@ import Testing
     #expect(abs(top.redComponent - boundary.redComponent) < 0.08)
   }
 }
+
+@Test @MainActor func importedMarkdownImageRendersAndExportsBelowTheViewport() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: webRoot, defaults: defaults)
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+  let source = directory.appending(path: "source.png")
+  let png = try #require(
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAADklEQVR4nGNgGAVDFQAAAbwAATg0HvcAAAAASUVORK5CYII="
+    ))
+  try png.write(to: source)
+  let file = directory.appending(path: "note.md")
+  try Data("# Images\n\n".utf8).write(to: file)
+  for _ in 0..<200 {
+    if await controller.webHost.documentSnapshot() != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  await controller.openDocument(file, previewMarkdown: true)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "# Images\n\n" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  let status = StatusItemController()
+  let receiver = FileDropCoordinator(panel: controller, status: status)
+  receiver.receive([source])
+  for _ in 0..<200 {
+    if controller.model.toast == Strings.documentImageNeedsEditor { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(controller.model.toast == Strings.documentImageNeedsEditor)
+  #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "assets").path))
+  controller.webHost.setDocumentDisplay("split")
+  for _ in 0..<200 {
+    if controller.model.documentDisplay == "split" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  receiver.receive([source])
+  var image: String?
+  for _ in 0..<200 {
+    image =
+      (try? await controller.webHost.webView.evaluateJavaScript(
+        """
+        (() => {
+          const img = document.querySelector('#doc .preview img');
+          return img?.naturalWidth === 12 ? img.outerHTML : null;
+        })()
+        """
+      )) as? String
+    if image != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  let markup = try #require(image)
+  let exporter = PreviewImage()
+  exporter.writesClipboard = false
+  let result = await exporter.export(
+    page: "doc", width: 794, height: 540,
+    html: "<div class='snapshot-root'><div style='height:500px'></div>\(markup)</div>",
+    css: "", theme: "light", background: "", directory: directory,
+    host: controller.panel.contentView)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  let path = try #require(reply["path"])
+  let bitmap = try #require(NSBitmapImageRep(data: Data(contentsOf: URL(fileURLWithPath: path))))
+  let imagePixel = try #require(bitmap.colorAt(x: 10, y: 1010)?.usingColorSpace(.sRGB))
+  let background = try #require(bitmap.colorAt(x: 10, y: 300)?.usingColorSpace(.sRGB))
+  #expect(background.redComponent - imagePixel.redComponent > 0.5)
+
+  _ = try await controller.webHost.webView.callAsyncJavaScript(
+    """
+    const data = new DataTransfer();
+    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+    data.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
+    document.querySelector('#doc .cm-content').dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
+    );
+    return true;
+    """, arguments: ["encoded": png.base64EncodedString()], in: nil, contentWorld: .page)
+  let assets = directory.appending(path: "assets")
+  for _ in 0..<200 {
+    if (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 3
+    {
+      break
+    }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(
+    (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 3)
+  #expect(try FileManager.default.contentsOfDirectory(atPath: assets.path).count == 2)
+}

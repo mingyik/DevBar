@@ -390,7 +390,7 @@ export class DocPage {
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      if (this.documentID !== id) return;
+      if (!this.canInsertImage(id)) return;
       const reply = await post("doc.importImage", { data, documentId: id });
       if (typeof reply.path !== "string") throw new Error();
       this.insertImage(reply.path, id);
@@ -398,13 +398,17 @@ export class DocPage {
       this.showMessage(strings.imageImportFailed);
     }
   }
+  canInsertImage(id: string | null) {
+    return (
+      this.documentID === id &&
+      this.mode === "markdown" &&
+      this.previewAllowed &&
+      !this.saveInProgress &&
+      this.display !== "preview"
+    );
+  }
   insertImage(path: string, id: string | null) {
-    if (
-      this.documentID !== id ||
-      this.mode !== "markdown" ||
-      !this.previewAllowed
-    )
-      return false;
+    if (!this.canInsertImage(id)) return false;
     const view = this.shell.view;
     view.dispatch(view.state.replaceSelection(`![](${path})`), {
       userEvent: "input.paste",
@@ -448,24 +452,16 @@ export class DocPage {
         documentId: this.documentID,
       });
       if (reply.status === "saved") {
-        const savedText =
-          typeof reply.text === "string" ? reply.text : snapshot;
-        if (savedText !== snapshot && this.text() === snapshot) {
-          this.shell.view.dispatch({
-            changes: {
-              from: 0,
-              to: this.shell.view.state.doc.length,
-              insert: savedText,
-            },
-            userEvent: "devbar.save",
-          });
-        }
-        this.savedText = savedText;
-        if (typeof reply.documentId === "string")
-          this.documentID = reply.documentId;
-        if (typeof reply.fileName === "string")
-          this.shell.fileName = reply.fileName;
-        this.updateMetadata();
+        this.markSaved(
+          typeof reply.text === "string" ? reply.text : snapshot,
+          typeof reply.fileName === "string"
+            ? reply.fileName
+            : this.shell.fileName,
+          typeof reply.documentId === "string"
+            ? reply.documentId
+            : this.documentID,
+          snapshot,
+        );
         this.shell.updateInfo();
       } else if (reply.status === "externalChanged") {
         this.showMessage(strings.saveExternalChanged);
@@ -602,8 +598,27 @@ export class DocPage {
   documentText() {
     return this.text();
   }
-  markSaved(text: string, fileName: string | null, documentId: string | null) {
+  markSaved(
+    text: string,
+    fileName: string | null,
+    documentId: string | null,
+    original?: string | null,
+  ) {
     this.savedText = text;
+    if (
+      typeof original === "string" &&
+      text !== original &&
+      this.text() === original
+    ) {
+      this.shell.view.dispatch({
+        changes: {
+          from: 0,
+          to: this.shell.view.state.doc.length,
+          insert: text,
+        },
+        userEvent: "devbar.save",
+      });
+    }
     if (fileName !== null) this.shell.fileName = fileName;
     this.documentID = documentId;
     this.updateMetadata();

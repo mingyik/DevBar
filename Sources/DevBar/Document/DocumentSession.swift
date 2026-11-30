@@ -77,7 +77,7 @@ final class DocumentSession {
   private var signature: FileSignature?
   private var hadBOM = false
   private var newline = "\n"
-  private var saveInProgress = false
+  private(set) var saveInProgress = false
 
   private let draftRoot: URL?
   private let cachesDrafts: Bool
@@ -89,7 +89,8 @@ final class DocumentSession {
   }
 
   func importImage(_ bytes: Data) throws -> String {
-    try DocumentAssets.write(bytes, in: imageBase.deletingLastPathComponent())
+    guard !saveInProgress else { throw CocoaError(.fileWriteUnknown) }
+    return try DocumentAssets.write(bytes, in: imageBase.deletingLastPathComponent())
   }
 
   private var cacheRoot: URL {
@@ -446,6 +447,7 @@ final class DocumentSession {
   }
 
   func rename(_ entry: DocumentSidebarEntry, to proposedName: String) throws -> String {
+    guard !saveInProgress else { throw CocoaError(.fileWriteUnknown) }
     let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty, name != ".", name != "..",
       name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) == nil

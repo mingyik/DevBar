@@ -51,6 +51,13 @@ import UniformTypeIdentifiers
       return
     }
     cancellation?.cancel()
+    if !panel.model.dropActive, panel.model.page == .doc, document != false,
+      let first = urls.first,
+      UTType(filenameExtension: first.pathExtension)?.conforms(to: .image) == true
+    {
+      Task { _ = await panel.importDroppedDocumentImage(first) }
+      return
+    }
     let target: Bool? =
       document
       ?? (panel.model.dropActive

@@ -197,11 +197,18 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     }
   }
 
-  func insertDocumentImage(_ path: String, documentID: String?) async {
-    _ = try? await webView.callAsyncJavaScript(
+  func canInsertDocumentImage(documentID: String?) async -> Bool {
+    (try? await webView.callAsyncJavaScript(
+      "return window.__devbar.docCanInsertImage(id)",
+      arguments: ["id": documentID as Any? ?? NSNull()], in: nil, contentWorld: .page
+    )) as? Bool == true
+  }
+
+  func insertDocumentImage(_ path: String, documentID: String?) async -> Bool {
+    (try? await webView.callAsyncJavaScript(
       "return window.__devbar.docInsertImage(path, id)",
       arguments: ["path": path, "id": documentID as Any? ?? NSNull()], in: nil,
-      contentWorld: .page)
+      contentWorld: .page)) as? Bool == true
   }
 
   func documentText() async -> String? {
@@ -218,10 +225,15 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       contentWorld: .page) as? [String: Any]
   }
 
-  func markDocumentSaved(text: String, fileName: String?, documentId: String?) async {
+  func markDocumentSaved(
+    text: String, fileName: String?, documentId: String?, replacing original: String? = nil
+  ) async {
     _ = try? await webView.callAsyncJavaScript(
-      "return window.__devbar.docMarkSaved(text, fileName, documentId)",
-      arguments: ["text": text, "fileName": fileName ?? "", "documentId": documentId ?? ""],
+      "return window.__devbar.docMarkSaved(text, fileName, documentId, original)",
+      arguments: [
+        "text": text, "fileName": fileName ?? "", "documentId": documentId ?? "",
+        "original": original as Any? ?? NSNull(),
+      ],
       in: nil, contentWorld: .page)
   }
 

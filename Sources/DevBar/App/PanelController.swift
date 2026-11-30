@@ -83,7 +83,8 @@ final class PanelController {
     self.model = model
     self.theme = theme
     self.webHost = webHost
-    documents = DocumentSession(defaults: resolvedDefaults, cachesDrafts: defaults == nil)
+    documents = DocumentSession(
+      defaults: resolvedDefaults, cachesDrafts: defaults == nil && webRoot == nil)
     panel = DevBarPanel()
     host = NSHostingView(
       rootView: PanelView(
@@ -897,13 +898,23 @@ final class PanelController {
       UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     else { return false }
     let id = documents.documentID
+    let base = documents.imageBase
+    guard await webHost.canInsertDocumentImage(documentID: id),
+      model.page == .doc, documents.imageBase == base
+    else {
+      model.toast = Strings.documentImageNeedsEditor
+      return true
+    }
     guard let bytes = try? DocumentAssets.read(url),
       let path = try? documents.importImage(bytes)
     else {
       model.toast = Strings.fileDropError(.unsupportedType)
       return true
     }
-    await webHost.insertDocumentImage(path, documentID: id)
+    if !(await webHost.insertDocumentImage(path, documentID: id)) {
+      try? FileManager.default.removeItem(
+        at: base.deletingLastPathComponent().appending(path: path))
+    }
     return true
   }
 
@@ -953,7 +964,7 @@ final class PanelController {
   func openDocument(
     _ url: URL, previewMarkdown: Bool = false, revealSidebar: Bool = false
   ) async {
-    guard !sidebarActionInProgress else { return }
+    guard !sidebarActionInProgress, !documents.saveInProgress else { return }
     openGeneration += 1
     let generation = openGeneration
     let startingPage = model.page
@@ -974,7 +985,9 @@ final class PanelController {
         model.toast = Strings.fileDropError(Self.dropReason(error))
       }
     case .success(let opened):
-      guard await stashCurrentDocumentDraft(), generation == openGeneration else { return }
+      guard await stashCurrentDocumentDraft(), generation == openGeneration,
+        !documents.saveInProgress
+      else { return }
       documents.adopt(opened)
       model.toast = ""
       model.page = .doc
@@ -991,12 +1004,12 @@ final class PanelController {
   }
 
   private func openDocumentDraft(id: String) async {
-    guard !sidebarActionInProgress else { return }
+    guard !sidebarActionInProgress, !documents.saveInProgress else { return }
     openGeneration += 1
     let generation = openGeneration
     guard await confirmReplaceIfNeeded(generation: generation), generation == openGeneration,
       await stashCurrentDocumentDraft(), generation == openGeneration,
-      let candidate = documents.draft(id: id),
+      !documents.saveInProgress, let candidate = documents.draft(id: id),
       webHost.importDocumentDraft(candidate),
       let draft = documents.activateDraft(id: id)
     else { return }
@@ -1045,10 +1058,10 @@ final class PanelController {
       case .saved(let saved):
         let id = documents.ensureID(saved.id)
         await webHost.markDocumentSaved(
-          text: saved.text, fileName: saved.fileName, documentId: id)
+          text: saved.text, fileName: saved.fileName, documentId: id, replacing: text)
         capture.showSavedNotice(Strings.captureSaved, path: saved.url)
-        let currentText = await webHost.documentText() ?? text
-        guard currentText == text else { return false }
+        let currentText = await webHost.documentText() ?? saved.text
+        guard currentText == saved.text else { return false }
         return generation == openGeneration
       case .canceled, .failed:
         return false

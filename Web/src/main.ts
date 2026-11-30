@@ -182,6 +182,9 @@ const bridge = {
   docAssets(text: string) {
     return doc.assetReferences(text);
   },
+  docCanInsertImage(id: string | null) {
+    return doc.canInsertImage(id);
+  },
   docInsertImage(path: string, id: string | null) {
     return doc.insertImage(path, id);
   },
@@ -192,8 +195,9 @@ const bridge = {
     text: string,
     fileName: string | null,
     documentId: string | null,
+    original?: string | null,
   ) {
-    doc.markSaved(text, fileName, documentId);
+    doc.markSaved(text, fileName, documentId, original);
     return { ok: true };
   },
 };

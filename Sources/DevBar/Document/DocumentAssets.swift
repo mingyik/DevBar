@@ -36,8 +36,8 @@ enum DocumentAssets {
     let assets = folder.appending(path: "assets", directoryHint: .isDirectory)
     let base = folder.resolvingSymlinksInPath().standardizedFileURL
     guard
-      assets.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path
-        == base.path
+      assets.resolvingSymlinksInPath().standardizedFileURL.path
+        == base.appending(path: "assets").path
     else { throw CocoaError(.fileWriteNoPermission) }
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     return assets
