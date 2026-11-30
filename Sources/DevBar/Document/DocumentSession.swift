@@ -135,9 +135,13 @@ final class DocumentSession {
         ]), info.isDirectory == true, info.isSymbolicLink != true
       else { continue }
       let date = info.contentModificationDate ?? .distantPast
-      if let data = try? Data(contentsOf: folder.appending(path: "meta.json")),
+      let body = folder.appending(path: "draft.md")
+      let bodySize = try? body.resourceValues(forKeys: [.fileSizeKey]).fileSize
+      if let bodySize, bodySize <= DocumentFile.byteLimit,
+        MemoryBudget.allows(bytes: bodySize),
+        let data = try? Data(contentsOf: folder.appending(path: "meta.json")),
         let metadata = try? JSONDecoder().decode(DraftMetadata.self, from: data),
-        let text = try? String(contentsOf: folder.appending(path: "draft.md"), encoding: .utf8),
+        let text = try? String(contentsOf: body, encoding: .utf8),
         !text.isEmpty || metadata.fileName != nil
       {
         recovered.append(
@@ -159,7 +163,7 @@ final class DocumentSession {
     guard cachesDrafts, url == nil, snapshot["documentId"] as? String == documentID,
       let text = snapshot["text"] as? String
     else { return }
-    let name = snapshot["fileName"] as? String
+    let name = (snapshot["fileName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     let id = documentID ?? cacheID
     let folder = cacheRoot.appending(path: id)
     if text.isEmpty && name == nil && !FileManager.default.fileExists(atPath: folder.path) {

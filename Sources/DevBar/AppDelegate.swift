@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let panel: PanelController
   private let terminalYield = TerminalYield()
   private var fileDrop: FileDropCoordinator?
+  private var terminationPending = false
   private var pendingOpenFiles: [URL] = []
 
   override init() {
@@ -81,10 +82,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !terminationPending else { return .terminateLater }
+    terminationPending = true
+    let timeout = Task {
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled, terminationPending else { return }
+      terminationPending = false
+      sender.reply(toApplicationShouldTerminate: true)
+    }
     Task {
-      if let snapshot = await panel.webHost.documentSnapshot() {
-        try? panel.documents.cacheCurrentDraft(snapshot)
-      }
+      let snapshot = await panel.webHost.documentSnapshot()
+      guard terminationPending else { return }
+      if let snapshot { try? panel.documents.cacheCurrentDraft(snapshot) }
+      terminationPending = false
+      timeout.cancel()
       sender.reply(toApplicationShouldTerminate: true)
     }
     return .terminateLater

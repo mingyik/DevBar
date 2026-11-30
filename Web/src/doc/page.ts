@@ -178,16 +178,8 @@ export class DocPage {
           void this.render();
       }, 400);
       clearTimeout(this.draftTimer);
-      const draft = this.state();
       this.draftTimer = setTimeout(() => {
-        void post("doc.cacheDraft", {
-          text: draft.text,
-          fileName: draft.fileName ?? null,
-          documentId: draft.documentId ?? null,
-          docMode: draft.docMode ?? "markdown",
-          modeLocked: draft.modeLocked ?? false,
-          display: draft.display ?? "source",
-        });
+        void this.cacheDraft();
       }, 500);
       this.afterEdit();
     };
@@ -249,6 +241,7 @@ export class DocPage {
     display?: DisplayMode,
     modeLocked?: boolean,
   ) {
+    clearTimeout(this.draftTimer);
     const extension = fileName?.split(".").pop()?.toLowerCase();
     this.previewAllowed =
       fileName === null ||
@@ -552,7 +545,21 @@ export class DocPage {
     )
       void this.render();
   }
+  private async cacheDraft() {
+    const draft = this.state();
+    await post("doc.cacheDraft", {
+      text: draft.text,
+      fileName: draft.fileName ?? null,
+      documentId: draft.documentId ?? null,
+      docMode: draft.docMode ?? "markdown",
+      modeLocked: draft.modeLocked ?? false,
+      display: draft.display ?? "preview",
+    }).catch(() => {});
+  }
+
   async releaseMemory(): Promise<void> {
+    clearTimeout(this.draftTimer);
+    await this.cacheDraft();
     this.released = true;
     clearTimeout(this.timer);
     clearTimeout(this.previewTimer);
@@ -607,6 +614,7 @@ export class DocPage {
     };
   }
   async restore(state: Partial<DocumentState>) {
+    clearTimeout(this.draftTimer);
     this.shell.restore(state);
     const restoredName = state.fileName ?? null;
     const extension = restoredName?.split(".").pop()?.toLowerCase();
