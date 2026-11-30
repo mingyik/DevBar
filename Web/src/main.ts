@@ -172,6 +172,9 @@ const bridge = {
   docMode() {
     return doc.documentMode();
   },
+  docRename(name: string, id: string | null) {
+    doc.rename(name, id);
+  },
   docAssets(text: string) {
     return doc.assetReferences(text);
   },

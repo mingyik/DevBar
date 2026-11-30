@@ -58,9 +58,17 @@ struct PanelView: View {
     HStack(spacing: 0) {
       DocumentSidebarView(
         theme: theme, session: documents, width: model.documentSidebarWidth,
-        onOpen: { model.onOpenDocument?($0) },
-        onOpenDraft: { model.onOpenDocumentDraft?($0) },
-        onPick: { model.onPickDocument?() }
+        documentDirty: model.documentDirty,
+        onOpen: { entry in
+          guard !entry.selected else { return }
+          if let id = entry.draftID {
+            model.onOpenDocumentDraft?(id)
+          } else if let url = entry.url {
+            model.onOpenDocument?(url)
+          }
+        },
+        onPick: { model.onPickDocument?() },
+        onAction: { model.onDocumentSidebarAction?($0, $1) }
       )
       Rectangle()
         .fill(DesignTokens.lineDivider(scheme))

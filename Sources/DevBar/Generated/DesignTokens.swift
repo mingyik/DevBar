@@ -148,6 +148,39 @@ enum DesignTokens {
     }
   }
 
+  static func documentStatusDraft(_ scheme: ColorScheme) -> Color {
+    switch scheme {
+    case .light:
+      return Color(red: 98.0 / 255, green: 98.0 / 255, blue: 98.0 / 255, opacity: 1)
+    case .dark:
+      return Color(red: 170.0 / 255, green: 170.0 / 255, blue: 170.0 / 255, opacity: 1)
+    @unknown default:
+      return Color(red: 98.0 / 255, green: 98.0 / 255, blue: 98.0 / 255, opacity: 1)
+    }
+  }
+
+  static func documentStatusEdited(_ scheme: ColorScheme) -> Color {
+    switch scheme {
+    case .light:
+      return Color(red: 138.0 / 255, green: 89.0 / 255, blue: 0, opacity: 1)
+    case .dark:
+      return Color(red: 244.0 / 255, green: 192.0 / 255, blue: 79.0 / 255, opacity: 1)
+    @unknown default:
+      return Color(red: 138.0 / 255, green: 89.0 / 255, blue: 0, opacity: 1)
+    }
+  }
+
+  static func documentStatusSaved(_ scheme: ColorScheme) -> Color {
+    switch scheme {
+    case .light:
+      return Color(red: 25.0 / 255, green: 113.0 / 255, blue: 60.0 / 255, opacity: 1)
+    case .dark:
+      return Color(red: 118.0 / 255, green: 214.0 / 255, blue: 155.0 / 255, opacity: 1)
+    @unknown default:
+      return Color(red: 25.0 / 255, green: 113.0 / 255, blue: 60.0 / 255, opacity: 1)
+    }
+  }
+
   static func clipboardIndex(_ scheme: ColorScheme) -> Color {
     switch scheme {
     case .light:

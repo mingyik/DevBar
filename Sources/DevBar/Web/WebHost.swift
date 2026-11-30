@@ -175,6 +175,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     ) as? [String: Any]
   }
 
+  func renameDocument(_ name: String, id: String?) async {
+    _ = try? await webView.callAsyncJavaScript(
+      "return window.__devbar.docRename(name, id)",
+      arguments: ["name": name, "id": id as Any? ?? NSNull()], in: nil, contentWorld: .page)
+  }
+
   func documentAssets(in text: String) async -> [DocumentAssetReference]? {
     guard
       let raw = try? await webView.callAsyncJavaScript(

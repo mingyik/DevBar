@@ -81,6 +81,7 @@ final class DocumentSession {
 
   private let draftRoot: URL?
   private let cachesDrafts: Bool
+  private(set) var activeDraftName: String?
   private var cacheID = UUID().uuidString
 
   var imageBase: URL {
@@ -164,6 +165,7 @@ final class DocumentSession {
       let text = snapshot["text"] as? String
     else { return }
     let name = (snapshot["fileName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    activeDraftName = name
     let id = documentID ?? cacheID
     let folder = cacheRoot.appending(path: id)
     if text.isEmpty && name == nil && !FileManager.default.fileExists(atPath: folder.path) {
@@ -259,6 +261,7 @@ final class DocumentSession {
 
   func adopt(_ opened: OpenedDocument) {
     cacheID = UUID().uuidString
+    activeDraftName = nil
     url = opened.url
     documentID = opened.id
     hadBOM = opened.hadBOM
@@ -310,6 +313,7 @@ final class DocumentSession {
     guard let index = drafts.firstIndex(where: { $0.id == id }) else { return nil }
     let draft = drafts.remove(at: index)
     url = draft.url
+    activeDraftName = draft.url == nil ? draft.fileName : nil
     documentID = draft.id
     signature = draft.signature
     hadBOM = draft.hadBOM
@@ -323,25 +327,31 @@ final class DocumentSession {
   }
 
   func save(
-    _ text: String, saveAs: Bool, references: [DocumentAssetReference] = []
+    _ text: String, saveAs: Bool, references: [DocumentAssetReference] = [],
+    draft: DocumentDraft? = nil
   ) async -> DocumentSaveOutcome {
     guard !saveInProgress else { return .failed }
     saveInProgress = true
     defer { saveInProgress = false }
     let target: URL
     let checksExisting: Bool
-    if let url, !saveAs {
-      target = url
+    let originalURL = draft == nil ? url : draft?.url
+    if let originalURL, !saveAs {
+      target = originalURL
       checksExisting = true
     } else {
-      guard let chosen = chooseSaveLocation() else { return .canceled }
+      guard
+        let chosen = chooseSaveLocation(
+          originalURL: originalURL, name: draft?.fileName ?? activeDraftName)
+      else { return .canceled }
       target = chosen
       checksExisting = false
     }
-    let source = url == nil ? imageBase.deletingLastPathComponent() : nil
-    let expected = signature
-    let hadBOM = hadBOM
-    let newline = newline
+    let id = draft?.id ?? documentID ?? cacheID
+    let source = originalURL == nil ? cacheRoot.appending(path: id) : nil
+    let expected = draft == nil ? signature : draft?.signature
+    let hadBOM = draft?.hadBOM ?? hadBOM
+    let newline = draft?.newline ?? newline
     enum DiskFailure: Error { case missing, externalChanged, failed }
     let written = await Task.detached(priority: .userInitiated) {
       () -> Result<
@@ -381,17 +391,110 @@ final class DocumentSession {
     case .failure(.externalChanged): return .externalChanged
     case .failure(.failed): return .failed
     case .success(let (signature, text)):
-      self.signature = signature
       savedText = text
+      if draft == nil {
+        self.signature = signature
+        url = target
+        documentID = id
+        activeDraftName = nil
+      }
     }
-    if url == nil { removeDraft(id: documentID ?? cacheID) }
-    url = target
-    if documentID == nil { documentID = cacheID }
+    removeDraft(id: id)
     addRecent(target)
     return .saved(
-      SavedDocument(
-        text: savedText, id: documentID ?? UUID().uuidString, url: target,
-        fileName: target.lastPathComponent))
+      SavedDocument(text: savedText, id: id, url: target, fileName: target.lastPathComponent))
+  }
+
+  func sidebarEntries(dirty: Bool) -> [DocumentSidebarEntry] {
+    var entries: [DocumentSidebarEntry] = []
+    var seen = Set<String>()
+    let currentID = documentID ?? cacheID
+    func add(
+      _ url: URL?, _ draftID: String?, _ title: String, _ tag: String,
+      _ status: DocumentSidebarEntry.Status, selected: Bool
+    ) {
+      let entry = DocumentSidebarEntry(
+        url: url, draftID: draftID, title: title,
+        typeTag: tag, status: status, selected: selected)
+      if seen.insert(entry.id).inserted { entries.append(entry) }
+    }
+    if let url {
+      add(
+        url, nil, url.deletingPathExtension().lastPathComponent,
+        documentTypeLabel(url.pathExtension), dirty ? .edited : .saved, selected: true)
+    } else if dirty || activeDraftName != nil {
+      let name =
+        activeDraftName.map { ($0 as NSString).deletingPathExtension } ?? Strings.documentUntitled
+      add(nil, currentID, name, "MD", .draft, selected: true)
+    }
+    for draft in drafts {
+      add(
+        draft.url, draft.id, draft.title, draft.typeTag, draft.url == nil ? .draft : .edited,
+        selected: false)
+    }
+    for entry in recentEntries {
+      let target = entry.url
+      add(
+        target, nil, target.deletingPathExtension().lastPathComponent,
+        documentTypeLabel(target.pathExtension), .saved, selected: false)
+    }
+    return entries
+  }
+
+  func rename(_ entry: DocumentSidebarEntry, to proposedName: String) throws -> String {
+    let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, name != ".", name != "..",
+      name.rangeOfCharacter(from: CharacterSet(charactersIn: "/:").union(.controlCharacters)) == nil
+    else { throw CocoaError(.fileWriteInvalidFileName) }
+    let oldDraft = entry.draftID.flatMap { draft(id: $0) }
+    if let original = entry.url {
+      let renamed = original.deletingLastPathComponent()
+        .appending(path: name).appendingPathExtension(original.pathExtension)
+      if original == renamed { return original.lastPathComponent }
+      let current = url == original
+      let expected =
+        current ? signature : oldDraft?.signature ?? DocumentFile.signature(of: original)
+      guard let before = DocumentFile.signature(of: original), before.matches(expected) else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      guard !FileManager.default.fileExists(atPath: renamed.path) else {
+        throw CocoaError(.fileWriteFileExists)
+      }
+      try FileManager.default.moveItem(at: original, to: renamed)
+      if current { url = renamed }
+      if let oldDraft {
+        replaceDraft(oldDraft, name: renamed.lastPathComponent, url: renamed)
+      }
+      recent = recent.map { $0 == original ? renamed : $0 }
+      defaults.set(recent.map(\.path), forKey: Self.recentKey)
+      return renamed.lastPathComponent
+    }
+    let ext = oldDraft?.fileName.map { ($0 as NSString).pathExtension } ?? "md"
+    let fileName = name + "." + (ext.isEmpty ? "md" : ext)
+    guard !drafts.contains(where: { $0.id != entry.draftID && $0.fileName == fileName }),
+      entry.selected || activeDraftName != fileName
+    else { throw CocoaError(.fileWriteFileExists) }
+    if entry.selected {
+      activeDraftName = fileName
+    } else if let oldDraft {
+      let folder = cacheRoot.appending(path: oldDraft.id)
+      let metadata = DraftMetadata(
+        fileName: fileName, docMode: oldDraft.docMode,
+        modeLocked: oldDraft.modeLocked, display: oldDraft.display)
+      try JSONEncoder().encode(metadata).write(
+        to: folder.appending(path: "meta.json"), options: .atomic)
+      replaceDraft(oldDraft, name: fileName, url: nil)
+    }
+    return fileName
+  }
+
+  private func replaceDraft(_ draft: DocumentDraft, name: String, url: URL?) {
+    guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { return }
+    drafts[index] = DocumentDraft(
+      id: draft.id, fileName: name, text: draft.text,
+      savedText: draft.savedText, docMode: draft.docMode, modeLocked: draft.modeLocked,
+      display: draft.display, url: url, signature: draft.signature,
+      hadBOM: draft.hadBOM, newline: draft.newline)
   }
 
   private func addRecent(_ url: URL) {
@@ -399,7 +502,7 @@ final class DocumentSession {
     defaults.set(recent.map(\.path), forKey: Self.recentKey)
   }
 
-  private func chooseSaveLocation() -> URL? {
+  private func chooseSaveLocation(originalURL: URL?, name: String?) -> URL? {
     let panel = NSSavePanel()
     let types = FileRoute.documentExtensions.compactMap {
       UTType(filenameExtension: $0)
@@ -407,14 +510,14 @@ final class DocumentSession {
     if !types.isEmpty { panel.allowedContentTypes = types }
     panel.canCreateDirectories = true
     panel.isExtensionHidden = false
-    panel.nameFieldStringValue = url?.lastPathComponent ?? "未命名.md"
+    panel.nameFieldStringValue = originalURL?.lastPathComponent ?? name ?? "未命名.md"
     let markdownFolder = DataLocations.root.appending(path: "Markdown")
-    if url == nil {
+    if originalURL == nil {
       try? FileManager.default.createDirectory(
         at: markdownFolder, withIntermediateDirectories: true)
     }
     panel.directoryURL =
-      url?.deletingLastPathComponent()
+      originalURL?.deletingLastPathComponent()
       ?? (FileManager.default.fileExists(atPath: markdownFolder.path)
         ? markdownFolder
         : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first)

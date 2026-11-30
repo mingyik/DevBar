@@ -24,6 +24,9 @@
   --selection-border: rgba(0, 0, 0, 0.6);
   --text-secondary: rgba(0, 0, 0, 0.75);
   --text-tertiary: rgba(0, 0, 0, 0.6);
+  --document-status-draft: rgba(98, 98, 98, 1);
+  --document-status-edited: rgba(138, 89, 0, 1);
+  --document-status-saved: rgba(25, 113, 60, 1);
   --clipboard-index: rgba(96, 119, 140, 1);
   --syntax-keyword: rgba(0, 0, 0, 1);
   --syntax-keyword-weight: 600;
@@ -90,6 +93,9 @@
   --selection-border: rgba(255, 255, 255, 0.6);
   --text-secondary: rgba(255, 255, 255, 0.75);
   --text-tertiary: rgba(255, 255, 255, 0.6);
+  --document-status-draft: rgba(170, 170, 170, 1);
+  --document-status-edited: rgba(244, 192, 79, 1);
+  --document-status-saved: rgba(118, 214, 155, 1);
   --clipboard-index: rgba(135, 153, 170, 1);
   --syntax-keyword: rgba(255, 255, 255, 1);
   --syntax-keyword-weight: 600;

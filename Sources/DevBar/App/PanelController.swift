@@ -97,6 +97,9 @@ final class PanelController {
     model.onOpenDocumentDraft = { [weak self] id in
       Task { await self?.openDocumentDraft(id: id) }
     }
+    model.onDocumentSidebarAction = { [weak self] entry, action in
+      Task { await self?.handleSidebarAction(entry, action) }
+    }
     model.onPickDocument = { [weak self] in self?.pickDocument() }
     storage.saveState = { [weak webHost] in
       guard let webHost else { throw WebHost.StateError.saveFailed }
@@ -771,6 +774,41 @@ final class PanelController {
     documents.pruneMissingRecent()
     model.documentSidebarVisible.toggle()
     reposition(animated: true, avoidDocumentContentReflow: true, anchorTrailingEdge: true)
+  }
+
+  private func handleSidebarAction(_ entry: DocumentSidebarEntry, _ action: DocumentSidebarAction)
+    async
+  {
+    switch action {
+    case .rename(let name):
+      do {
+        let fileName = try documents.rename(entry, to: name)
+        if entry.selected {
+          await webHost.renameDocument(fileName, id: documents.documentID)
+          if let snapshot = await webHost.documentSnapshot() {
+            try documents.cacheCurrentDraft(snapshot)
+          }
+        }
+      } catch {
+        model.toast = Strings.documentActionFailed
+      }
+    case .reveal:
+      if let url = entry.url { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    case .saveAs:
+      if entry.selected {
+        webHost.saveCurrentDocument(needsLocation: true)
+      } else if let id = entry.draftID, let draft = documents.draft(id: id),
+        let references = await webHost.documentAssets(in: draft.text)
+      {
+        let outcome = await documents.save(
+          draft.text, saveAs: true, references: references, draft: draft)
+        if case .saved(let saved) = outcome {
+          capture.showSavedNotice(Strings.captureSaved, path: saved.url)
+        } else if outcome != .canceled {
+          model.toast = Strings.documentActionFailed
+        }
+      }
+    }
   }
 
   func importDroppedDocumentImage(_ url: URL) async -> Bool {

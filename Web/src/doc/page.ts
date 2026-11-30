@@ -412,6 +412,12 @@ export class DocPage {
     });
     return true;
   }
+  rename(name: string, id: string | null) {
+    if (this.documentID !== id) return;
+    this.shell.fileName = name;
+    this.updateMetadata();
+    this.updateControls();
+  }
   assetReferences(text: string) {
     const references: { path: string; from: number; to: number }[] = [];
     markdown()
@@ -430,7 +436,9 @@ export class DocPage {
   }
   async save(needsLocation = false) {
     const snapshot = this.text();
-    const canSave = this.dirty() || (needsLocation && snapshot.length > 0);
+    const canSave =
+      this.dirty() ||
+      (needsLocation && (snapshot.length > 0 || this.shell.fileName !== null));
     if (this.saveInProgress || !canSave) return;
     this.saveInProgress = true;
     this.updateControls();

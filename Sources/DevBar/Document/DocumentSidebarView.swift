@@ -1,32 +1,59 @@
 import DevBarCore
 import SwiftUI
 
-enum DocumentSidebarHoverZone {
-  /// Show the trailing delete icon only when the pointer hovers over the trailing portion of the row.
-  static func showsDelete(localX: CGFloat, width: CGFloat) -> Bool {
-    guard width > 0 else { return false }
-    return localX >= width * 0.65 && localX <= width
+struct DocumentSidebarEntry: Identifiable {
+  enum Status {
+    case draft, edited, saved
+
+    func color(_ scheme: ColorScheme) -> Color {
+      switch self {
+      case .draft: DesignTokens.documentStatusDraft(scheme)
+      case .edited: DesignTokens.documentStatusEdited(scheme)
+      case .saved: DesignTokens.documentStatusSaved(scheme)
+      }
+    }
   }
+
+  let url: URL?
+  let draftID: String?
+  let title: String
+  let typeTag: String
+  let status: Status
+  let selected: Bool
+
+  var id: String { url?.standardizedFileURL.path ?? draftID ?? "" }
+}
+
+enum DocumentSidebarAction {
+  case rename(String)
+  case reveal, saveAs
 }
 
 struct DocumentSidebarView: View {
   let theme: ThemeManager
   @Bindable var session: DocumentSession
   var width: CGFloat = 240
-  let onOpen: (URL) -> Void
-  let onOpenDraft: (String) -> Void
+  let documentDirty: Bool
+  let onOpen: (DocumentSidebarEntry) -> Void
   let onPick: () -> Void
+  let onAction: (DocumentSidebarEntry, DocumentSidebarAction) -> Void
 
   private var scheme: ColorScheme { theme.effective }
 
   var body: some View {
+    let entries = session.sidebarEntries(dirty: documentDirty)
     VStack(alignment: .leading, spacing: 0) {
       section(Strings.documentRecentSection)
-      recentList
-      if !session.drafts.isEmpty {
-        divider
+      rows(entries.filter { $0.status == .saved })
+      let unsaved = entries.filter { $0.status != .saved }
+      if !unsaved.isEmpty {
+        Rectangle()
+          .fill(DesignTokens.lineDivider(scheme))
+          .frame(height: 0.5)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 6)
         section(Strings.documentUnsavedSection)
-        draftList
+        ScrollView { rows(unsaved) }
       }
       Spacer(minLength: 12)
       footerActions
@@ -39,6 +66,16 @@ struct DocumentSidebarView: View {
     .environment(\.colorScheme, scheme)
   }
 
+  private func rows(_ entries: [DocumentSidebarEntry]) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      ForEach(entries) { entry in
+        DocumentSidebarRow(
+          entry: entry, scheme: scheme,
+          onOpen: { onOpen(entry) }, onAction: { onAction(entry, $0) })
+      }
+    }
+  }
+
   private func section(_ title: String) -> some View {
     Text(title)
       .font(.system(size: 11))
@@ -49,226 +86,98 @@ struct DocumentSidebarView: View {
 
   private var footerActions: some View {
     HStack(spacing: 8) {
-      chooseFileButton
+      Button(action: onPick) {
+        Image(systemName: "folder").devbarIconColor(scheme)
+          .font(.system(size: 13))
+          .frame(width: 24, height: 24)
+      }
+      .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
+      .help(Strings.documentChooseFile)
+      .accessibilityLabel(Strings.documentChooseFile)
       Spacer(minLength: 8)
-      clearSidebarButton
+      Button {
+        session.clearSidebarEntries()
+      } label: {
+        Image(systemName: "trash").devbarIconColor(scheme)
+          .font(.system(size: 13))
+          .frame(width: 24, height: 24)
+      }
+      .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
+      .disabled(session.recentEntries.isEmpty && session.drafts.isEmpty)
+      .help(Strings.clipboardClear)
+      .accessibilityLabel(Strings.clipboardClear)
     }
     .padding(.horizontal, 4)
   }
-
-  private var chooseFileButton: some View {
-    Button(action: onPick) {
-      Image(systemName: "folder").devbarIconColor(scheme)
-        .font(.system(size: 13))
-        .frame(width: 24, height: 24)
-    }
-    .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
-    .help(Strings.documentChooseFile)
-    .accessibilityLabel(Strings.documentChooseFile)
-  }
-
-  private var clearSidebarButton: some View {
-    Button {
-      session.clearSidebarEntries()
-    } label: {
-      Image(systemName: "trash").devbarIconColor(scheme)
-        .font(.system(size: 13))
-        .frame(width: 24, height: 24)
-    }
-    .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
-    .disabled(session.recentEntries.isEmpty && session.drafts.isEmpty)
-    .help(Strings.clipboardClear)
-    .accessibilityLabel(Strings.clipboardClear)
-  }
-
-  private var recentList: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      ForEach(session.recentEntries.indices, id: \.self) { index in
-        let entry = session.recentEntries[index]
-        DocumentRecentRow(
-          url: entry.url, missing: !entry.exists, scheme: scheme,
-          selected: session.url?.path == entry.url.path,
-          onOpen: { onOpen(entry.url) },
-          onDelete: { session.removeRecent(entry.url) })
-      }
-    }
-    .padding(.bottom, session.recentEntries.isEmpty ? 0 : 8)
-  }
-
-  private var divider: some View {
-    Rectangle()
-      .fill(DesignTokens.lineDivider(scheme))
-      .frame(height: 0.5)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 6)
-  }
-
-  private var draftList: some View {
-    ScrollView(.vertical) {
-      LazyVStack(alignment: .leading, spacing: 2) {
-        ForEach(session.drafts) { draft in
-          DocumentDraftRow(
-            draft: draft, scheme: scheme,
-            selected: session.documentID == draft.id,
-            onOpen: { onOpenDraft(draft.id) },
-            onDelete: { session.removeDraft(id: draft.id) })
-        }
-      }
-      .padding(.vertical, 2)
-    }
-    .frame(maxHeight: .infinity, alignment: .top)
-  }
 }
 
-private struct DocumentRecentRow: View {
-  let url: URL
-  let missing: Bool
+private struct DocumentSidebarRow: View {
+  let entry: DocumentSidebarEntry
   let scheme: ColorScheme
-  let selected: Bool
   let onOpen: () -> Void
-  let onDelete: () -> Void
+  let onAction: (DocumentSidebarAction) -> Void
   @State private var hovered = false
-  @State private var deleteZoneHovered = false
-  @State private var rowWidth: CGFloat = 0
+  @State private var editing = false
+  @State private var name = ""
+  @FocusState private var nameFocused: Bool
 
   var body: some View {
     HStack(spacing: 6) {
-      Button(action: onOpen) {
-        HStack(spacing: 6) {
-          Image(systemName: "doc.text").devbarIconColor(scheme)
-            .font(.system(size: 12))
-            .foregroundStyle(DesignTokens.textTertiary(scheme))
-            .frame(width: 16)
-          Text(url.deletingPathExtension().lastPathComponent)
-            .font(.system(size: 13))
-            .foregroundStyle(
-              missing ? DesignTokens.textTertiary(scheme) : DesignTokens.textPrimary(scheme)
-            )
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      if deleteZoneHovered {
-        DocumentSidebarDeleteButton(action: onDelete)
+      Circle()
+        .fill(entry.status.color(scheme))
+        .frame(width: 7, height: 7)
+        .padding(.horizontal, 4)
+        .accessibilityHidden(true)
+      if editing {
+        TextField(Strings.documentRename, text: $name)
+          .textFieldStyle(.plain)
+          .font(.system(size: 13))
+          .focused($nameFocused)
+          .onAppear { nameFocused = true }
+          .onExitCommand { editing = false }
+          .onSubmit {
+            editing = false
+            onAction(.rename(name))
+          }
       } else {
-        DocumentTypeBadge(label: documentTypeLabel(url.pathExtension), scheme: scheme)
+        Text(entry.title)
+          .font(.system(size: 13))
+          .foregroundStyle(DesignTokens.textPrimary(scheme))
+          .lineLimit(1)
+          .truncationMode(.middle)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+          .gesture(
+            TapGesture(count: 2).onEnded(rename).exclusively(
+              before: TapGesture().onEnded(onOpen))
+          )
+          .accessibilityAddTraits(.isButton)
+          .accessibilityAction { onOpen() }
       }
+      DocumentTypeBadge(label: entry.typeTag, scheme: scheme)
     }
     .padding(.horizontal, 6)
     .frame(height: 32)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
-      GeometryReader { proxy in
-        RoundedRectangle(cornerRadius: DesignTokens.radiusSmall, style: .continuous)
-          .fill(
-            selected
-              ? DesignTokens.panelControl(scheme)
-              : DesignTokens.panelControl(scheme).opacity(hovered ? 0.45 : 0)
-          )
-          .onAppear { rowWidth = proxy.size.width }
-          .onChange(of: proxy.size.width) { _, width in rowWidth = width }
-      }
+      RoundedRectangle(cornerRadius: DesignTokens.radiusSmall, style: .continuous)
+        .fill(DesignTokens.panelControl(scheme).opacity(entry.selected ? 1 : hovered ? 0.45 : 0))
     }
-    .onContinuousHover(coordinateSpace: .local) { phase in
-      switch phase {
-      case .active(let location):
-        hovered = true
-        deleteZoneHovered = DocumentSidebarHoverZone.showsDelete(
-          localX: location.x, width: rowWidth)
-      case .ended:
-        hovered = false
-        deleteZoneHovered = false
-      }
-    }
-    .help(url.path)
-    .accessibilityLabel(url.lastPathComponent)
-  }
-}
-
-private struct DocumentDraftRow: View {
-  let draft: DocumentDraft
-  let scheme: ColorScheme
-  let selected: Bool
-  let onOpen: () -> Void
-  let onDelete: () -> Void
-  @State private var hovered = false
-  @State private var deleteZoneHovered = false
-  @State private var rowWidth: CGFloat = 0
-
-  var body: some View {
-    HStack(spacing: 6) {
-      Button(action: onOpen) {
-        HStack(spacing: 6) {
-          Image(systemName: "doc.text").devbarIconColor(scheme)
-            .font(.system(size: 12))
-            .foregroundStyle(DesignTokens.textTertiary(scheme))
-            .frame(width: 16)
-          Text(draft.title)
-            .font(.system(size: 13))
-            .foregroundStyle(DesignTokens.textPrimary(scheme))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      if deleteZoneHovered {
-        DocumentSidebarDeleteButton(action: onDelete)
+    .onHover { hovered = $0 }
+    .contextMenu {
+      Button(Strings.documentRename, action: rename)
+      if entry.url != nil {
+        Button(Strings.documentRevealOriginal) { onAction(.reveal) }
       } else {
-        DocumentTypeBadge(label: draft.typeTag, scheme: scheme)
+        Button(Strings.documentSaveAs) { onAction(.saveAs) }
       }
     }
-    .padding(.horizontal, 6)
-    .frame(height: 32)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background {
-      GeometryReader { proxy in
-        RoundedRectangle(cornerRadius: DesignTokens.radiusSmall, style: .continuous)
-          .fill(
-            selected
-              ? DesignTokens.panelControl(scheme)
-              : DesignTokens.panelControl(scheme).opacity(hovered ? 0.45 : 0)
-          )
-          .onAppear { rowWidth = proxy.size.width }
-          .onChange(of: proxy.size.width) { _, width in rowWidth = width }
-      }
-    }
-    .onContinuousHover(coordinateSpace: .local) { phase in
-      switch phase {
-      case .active(let location):
-        hovered = true
-        deleteZoneHovered = DocumentSidebarHoverZone.showsDelete(
-          localX: location.x, width: rowWidth)
-      case .ended:
-        hovered = false
-        deleteZoneHovered = false
-      }
-    }
-    .help(draft.fileName ?? Strings.documentUntitled)
-    .accessibilityLabel("\(draft.title), \(draft.typeTag)")
+    .help(entry.url?.path ?? entry.title)
   }
-}
 
-private struct DocumentSidebarDeleteButton: View {
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Image(systemName: "trash")
-        .font(.system(size: 12, weight: .regular))
-        .foregroundStyle(Color(nsColor: .systemRed))  // devbar:allow-color
-        .frame(width: 24, height: 24)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .help(Strings.deleteItem)
-    .accessibilityLabel(Strings.deleteItem)
+  private func rename() {
+    name = entry.title
+    editing = true
   }
 }
 

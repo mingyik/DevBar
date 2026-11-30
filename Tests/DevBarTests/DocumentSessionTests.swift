@@ -156,15 +156,6 @@ import Testing
   #expect(defaults.stringArray(forKey: "recentDocumentPaths") == [])
 }
 
-@Test func documentSidebarHoverZoneOnlyShowsDeleteInTrailingPortion() {
-  #expect(!DocumentSidebarHoverZone.showsDelete(localX: 0, width: 200))
-  #expect(!DocumentSidebarHoverZone.showsDelete(localX: 129, width: 200))
-  #expect(DocumentSidebarHoverZone.showsDelete(localX: 130, width: 200))
-  #expect(DocumentSidebarHoverZone.showsDelete(localX: 200, width: 200))
-  #expect(!DocumentSidebarHoverZone.showsDelete(localX: 201, width: 200))
-  #expect(!DocumentSidebarHoverZone.showsDelete(localX: 100, width: 0))
-}
-
 @MainActor
 @Test func documentSessionRestoresNamedEmptyDraft() throws {
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -175,4 +166,24 @@ import Testing
   let restored = DocumentSession(defaults: defaults, draftRoot: root)
   #expect(restored.drafts.first?.fileName == "草稿")
   #expect(restored.drafts.first?.text == "")
+}
+
+@MainActor
+@Test func sidebarShowsOneDirtyRowForTheCurrentFile() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let url = root.appending(path: "note.md")
+  try Data("original".utf8).write(to: url)
+  let session = DocumentSession(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+  let file = try await session.read(url).get()
+  session.adopt(file)
+  let entries = session.sidebarEntries(dirty: true)
+  let entry = try #require(entries.first)
+  #expect(entries.count == 1)
+  #expect(entry.status == .edited)
+  #expect(entry.selected)
+  try Data("changed outside DevBar".utf8).write(to: url)
+  #expect(throws: (any Error).self) { try session.rename(entry, to: "renamed") }
+  #expect(session.url == url)
 }

@@ -96,6 +96,8 @@ final class PanelModel {
   @ObservationIgnored var fileDrop: FileDropCoordinator?
   @ObservationIgnored var onToggleDocumentSidebar: (() -> Void)?
   @ObservationIgnored var onOpenDocument: ((URL) -> Void)?
+  @ObservationIgnored var onDocumentSidebarAction:
+    ((DocumentSidebarEntry, DocumentSidebarAction) -> Void)?
   @ObservationIgnored var onOpenDocumentDraft: ((String) -> Void)?
   @ObservationIgnored var onPickDocument: (() -> Void)?
   @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
