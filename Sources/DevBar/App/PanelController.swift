@@ -883,6 +883,8 @@ final class PanelController {
       if entry.selected {
         model.documentDirty = false
         model.documentDisplay = "split"
+        documentPreviewCustomSize = nil
+        reposition(animated: false, anchorTrailingEdge: true)
         webHost.resetDocument()
       }
     } catch {

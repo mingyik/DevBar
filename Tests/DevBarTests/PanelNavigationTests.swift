@@ -1177,3 +1177,45 @@ import Testing
   #expect(controller.model.documentDisplay == "preview")
   #expect(!controller.model.documentSplit)
 }
+
+@MainActor @Test func removingCurrentPreviewResetsEditorAndWindowMode() async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: webRoot, defaults: defaults)
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  let url = root.appending(path: "note.md")
+  try Data("# original".utf8).write(to: url)
+  for _ in 0..<200 {
+    if await controller.webHost.documentSnapshot() != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  await controller.openDocument(url, previewMarkdown: true)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "# original" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(await controller.webHost.documentText() == "# original")
+  #expect(controller.panel.styleMask.contains(.resizable))
+
+  let entry = try #require(controller.documents.sidebarEntries(dirty: false).first)
+  controller.model.onDocumentSidebarAction?(entry, .remove)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(await controller.webHost.documentText() == "")
+  #expect(controller.model.documentDisplay == "split")
+  #expect(!controller.panel.styleMask.contains(.resizable))
+  #expect(FileManager.default.fileExists(atPath: url.path))
+}
