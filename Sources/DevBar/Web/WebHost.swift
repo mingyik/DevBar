@@ -175,6 +175,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     ) as? [String: Any]
   }
 
+  func resetDocument() { send(type: "doc.reset", payload: [:]) }
+
   func renameDocument(_ name: String, id: String?) async {
     _ = try? await webView.callAsyncJavaScript(
       "return window.__devbar.docRename(name, id)",

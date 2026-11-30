@@ -26,7 +26,7 @@ struct DocumentSidebarEntry: Identifiable {
 
 enum DocumentSidebarAction {
   case rename(String)
-  case reveal, saveAs
+  case reveal, saveAs, remove, delete
 }
 
 struct DocumentSidebarView: View {
@@ -140,19 +140,7 @@ private struct DocumentSidebarRow: View {
             onAction(.rename(name))
           }
       } else {
-        Text(entry.title)
-          .font(.system(size: 13))
-          .foregroundStyle(DesignTokens.textPrimary(scheme))
-          .lineLimit(1)
-          .truncationMode(.middle)
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-          .gesture(
-            TapGesture(count: 2).onEnded(rename).exclusively(
-              before: TapGesture().onEnded(onOpen))
-          )
-          .accessibilityAddTraits(.isButton)
-          .accessibilityAction { onOpen() }
+        titleLabel
       }
       DocumentTypeBadge(label: entry.typeTag, scheme: scheme)
     }
@@ -171,8 +159,29 @@ private struct DocumentSidebarRow: View {
       } else {
         Button(Strings.documentSaveAs) { onAction(.saveAs) }
       }
+      Button(Strings.documentRemoveFromList) { onAction(.remove) }
+      Divider()
+      Button(
+        entry.url == nil ? Strings.documentDeleteDraft : Strings.documentTrashFile,
+        role: .destructive
+      ) { onAction(.delete) }
     }
     .help(entry.url?.path ?? entry.title)
+  }
+
+  private var titleLabel: some View {
+    let doubleClick = TapGesture(count: 2).onEnded { _ in rename() }
+    let singleClick = TapGesture().onEnded { _ in onOpen() }
+    return Text(entry.title)
+      .font(.system(size: 13))
+      .foregroundStyle(DesignTokens.textPrimary(scheme))
+      .lineLimit(1)
+      .truncationMode(.middle)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .gesture(doubleClick.exclusively(before: singleClick))
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { onOpen() }
   }
 
   private func rename() {

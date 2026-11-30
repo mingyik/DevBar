@@ -187,3 +187,37 @@ import Testing
   #expect(throws: (any Error).self) { try session.rename(entry, to: "renamed") }
   #expect(session.url == url)
 }
+
+@MainActor
+@Test func removingCurrentFileResetsAssociationAndPreservesTheFile() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let url = root.appending(path: "note.md")
+  try Data("original".utf8).write(to: url)
+  let session = DocumentSession(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+  session.adopt(try await session.read(url).get())
+  let entry = try #require(session.sidebarEntries(dirty: false).first)
+  try session.removeSidebarEntry(entry, trash: false)
+  #expect(session.url == nil)
+  #expect(session.documentID == nil)
+  #expect(session.sidebarEntries(dirty: false).isEmpty)
+  #expect(try String(contentsOf: url, encoding: .utf8) == "original")
+}
+
+@MainActor
+@Test func deletingRecoveredDraftClearsItsAttachments() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let session = DocumentSession(defaults: defaults, draftRoot: root)
+  try session.cacheCurrentDraft(["text": "draft"])
+  let asset = session.imageBase.deletingLastPathComponent().appending(path: "assets")
+  try FileManager.default.createDirectory(at: asset, withIntermediateDirectories: true)
+  try Data([0]).write(to: asset.appending(path: "fixture.png"))
+  let restored = DocumentSession(defaults: defaults, draftRoot: root)
+  let entry = try #require(restored.sidebarEntries(dirty: false).first)
+  try restored.removeSidebarEntry(entry, trash: true)
+  #expect(restored.drafts.isEmpty)
+  #expect(!FileManager.default.fileExists(atPath: asset.path))
+}

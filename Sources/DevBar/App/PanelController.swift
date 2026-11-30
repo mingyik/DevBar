@@ -776,9 +776,15 @@ final class PanelController {
     reposition(animated: true, avoidDocumentContentReflow: true, anchorTrailingEdge: true)
   }
 
+  private var sidebarActionInProgress = false
+
   private func handleSidebarAction(_ entry: DocumentSidebarEntry, _ action: DocumentSidebarAction)
     async
   {
+    guard !sidebarActionInProgress else { return }
+    sidebarActionInProgress = true
+    openGeneration += 1
+    defer { sidebarActionInProgress = false }
     switch action {
     case .rename(let name):
       do {
@@ -808,6 +814,79 @@ final class PanelController {
           model.toast = Strings.documentActionFailed
         }
       }
+    case .remove:
+      await removeSidebarEntry(entry, destructive: false)
+    case .delete:
+      await removeSidebarEntry(entry, destructive: true)
+    }
+  }
+
+  private func removeSidebarEntry(_ entry: DocumentSidebarEntry, destructive: Bool) async {
+    var savedURL: URL?
+    if destructive {
+      let alert = NSAlert()
+      let title = entry.url == nil ? Strings.documentDeleteDraft : Strings.documentTrashFile
+      alert.messageText = title + "「" + (entry.url?.lastPathComponent ?? entry.title) + "」"
+      alert.informativeText =
+        entry.url == nil
+        ? Strings.documentDeleteDraftPrompt
+        : entry.status == .edited ? Strings.documentTrashEditedPrompt : Strings.documentTrashPrompt
+      alert.addButton(withTitle: Strings.documentCancel)
+      let button = alert.addButton(withTitle: title)
+      button.hasDestructiveAction = true
+      guard alert.runModal() == .alertSecondButtonReturn else { return }
+    } else if entry.status != .saved {
+      let alert = NSAlert()
+      alert.messageText = Strings.documentRemoveFromList + "「" + entry.title + "」"
+      alert.informativeText = Strings.documentRemovePrompt
+      alert.addButton(withTitle: Strings.documentSaveAndRemove)
+      alert.addButton(withTitle: Strings.documentDiscardAndRemove)
+      alert.addButton(withTitle: Strings.documentCancel)
+      switch alert.runModal() {
+      case .alertFirstButtonReturn:
+        let outcome: DocumentSaveOutcome
+        var activeText: String?
+        if entry.selected, let text = await webHost.documentText() {
+          activeText = text
+          outcome = await saveDocumentFiles(text)
+        } else if let id = entry.draftID, let draft = documents.draft(id: id) {
+          let references = draft.url == nil ? await webHost.documentAssets(in: draft.text) : []
+          guard let references else {
+            model.toast = Strings.documentActionFailed
+            return
+          }
+          outcome = await documents.save(
+            draft.text, saveAs: false, references: references, draft: draft)
+        } else {
+          outcome = .failed
+        }
+        guard case .saved(let saved) = outcome else {
+          if outcome != .canceled { model.toast = Strings.documentActionFailed }
+          return
+        }
+        if let activeText, await webHost.documentText() != activeText {
+          await webHost.markDocumentSaved(
+            text: saved.text, fileName: saved.fileName, documentId: saved.id)
+          model.toast = Strings.documentActionFailed
+          return
+        }
+        savedURL = saved.url
+      case .alertSecondButtonReturn:
+        break
+      default:
+        return
+      }
+    }
+    do {
+      try documents.removeSidebarEntry(entry, trash: destructive)
+      if let savedURL { documents.removeRecent(savedURL) }
+      if entry.selected {
+        model.documentDirty = false
+        model.documentDisplay = "split"
+        webHost.resetDocument()
+      }
+    } catch {
+      model.toast = Strings.documentActionFailed
     }
   }
 
@@ -872,6 +951,7 @@ final class PanelController {
   func openDocument(
     _ url: URL, previewMarkdown: Bool = false, revealSidebar: Bool = false
   ) async {
+    guard !sidebarActionInProgress else { return }
     openGeneration += 1
     let generation = openGeneration
     let startingPage = model.page
@@ -909,6 +989,7 @@ final class PanelController {
   }
 
   private func openDocumentDraft(id: String) async {
+    guard !sidebarActionInProgress else { return }
     openGeneration += 1
     let generation = openGeneration
     guard await confirmReplaceIfNeeded(generation: generation), generation == openGeneration,

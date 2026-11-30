@@ -174,7 +174,7 @@ final class DocumentSession {
     let metadata = DraftMetadata(
       fileName: name, docMode: snapshot["docMode"] as? String ?? "markdown",
       modeLocked: snapshot["modeLocked"] as? Bool ?? false,
-      display: snapshot["display"] as? String ?? "source")
+      display: snapshot["display"] as? String ?? "preview")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Data(text.utf8).write(to: folder.appending(path: "draft.md"), options: .atomic)
     try JSONEncoder().encode(metadata).write(
@@ -289,7 +289,7 @@ final class DocumentSession {
       savedText: savedText,
       docMode: snapshot["docMode"] as? String ?? "markdown",
       modeLocked: snapshot["modeLocked"] as? Bool ?? false,
-      display: snapshot["display"] as? String ?? "source",
+      display: snapshot["display"] as? String ?? "preview",
       url: url,
       signature: signature,
       hadBOM: hadBOM,
@@ -486,6 +486,30 @@ final class DocumentSession {
       replaceDraft(oldDraft, name: fileName, url: nil)
     }
     return fileName
+  }
+
+  func removeSidebarEntry(_ entry: DocumentSidebarEntry, trash: Bool) throws {
+    guard !saveInProgress else { throw CocoaError(.fileWriteUnknown) }
+    let manager = FileManager.default
+    if let url = entry.url {
+      if trash { try manager.trashItem(at: url, resultingItemURL: nil) }
+      removeRecent(url)
+    } else if let id = entry.draftID, cachesDrafts {
+      let folder = cacheRoot.appending(path: id)
+      if manager.fileExists(atPath: folder.path) { try manager.removeItem(at: folder) }
+    }
+    if let id = entry.draftID { drafts.removeAll { $0.id == id } }
+    if entry.selected { resetCurrentDocument() }
+  }
+
+  private func resetCurrentDocument() {
+    url = nil
+    documentID = nil
+    cacheID = UUID().uuidString
+    activeDraftName = nil
+    signature = nil
+    hadBOM = false
+    newline = "\n"
   }
 
   private func replaceDraft(_ draft: DocumentDraft, name: String, url: URL?) {
