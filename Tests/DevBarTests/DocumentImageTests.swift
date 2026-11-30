@@ -24,3 +24,23 @@ import Testing
   #expect(await DocumentImage.load("../outside.png", relativeTo: document) == nil)
   #expect(await DocumentImage.load("missing.png", relativeTo: document) == nil)
 }
+
+@Test func draftAssetsCopyWithoutOverwritingAndOnlyRewriteImageRange() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let source = root.appending(path: "draft")
+  let target = root.appending(path: "saved")
+  let path = "assets/image.png"
+  let original = try DocumentAssets.assetFolder(in: source).appending(path: "image.png")
+  let existing = try DocumentAssets.assetFolder(in: target).appending(path: "image.png")
+  try Data([1]).write(to: original)
+  try Data([2]).write(to: existing)
+  let text = "![](assets/image.png) `assets/image.png`"
+  var created: [URL] = []
+  let result = try DocumentAssets.copy(
+    [DocumentAssetReference(path: path, range: NSRange(location: 4, length: path.utf16.count))],
+    text: text, from: source, to: target, created: &created)
+  #expect(result == "![](assets/image-2.png) `assets/image.png`")
+  #expect(try Data(contentsOf: existing) == Data([2]))
+  #expect(try Data(contentsOf: #require(created.first)) == Data([1]))
+}

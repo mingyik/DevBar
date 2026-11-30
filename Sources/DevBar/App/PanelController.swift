@@ -129,7 +129,11 @@ final class PanelController {
     webHost.autoImport = model.autoImport
     webHost.documentImageBase = { [weak self] id in
       guard let self, documents.documentID == id else { return nil }
-      return documents.url
+      return documents.imageBase
+    }
+    webHost.onImageImport = { [weak self] bytes, id in
+      guard let self, model.page == .doc, documents.documentID == id else { return nil }
+      return try? documents.importImage(bytes)
     }
     webHost.onDocumentLink = { [weak self] href in
       await self?.openDocumentLink(href) ?? false
@@ -769,6 +773,32 @@ final class PanelController {
     reposition(animated: true, avoidDocumentContentReflow: true, anchorTrailingEdge: true)
   }
 
+  func importDroppedDocumentImage(_ url: URL) async -> Bool {
+    guard model.page == .doc,
+      UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    else { return false }
+    let id = documents.documentID
+    guard let bytes = try? DocumentAssets.read(url),
+      let path = try? documents.importImage(bytes)
+    else {
+      model.toast = Strings.fileDropError(.unsupportedType)
+      return true
+    }
+    await webHost.insertDocumentImage(path, documentID: id)
+    return true
+  }
+
+  private func saveDocumentFiles(_ text: String) async -> DocumentSaveOutcome {
+    let id = documents.documentID
+    if documents.url == nil {
+      guard let references = await webHost.documentAssets(in: text),
+        documents.documentID == id
+      else { return .failed }
+      return await documents.save(text, saveAs: false, references: references)
+    }
+    return await documents.save(text, saveAs: false)
+  }
+
   private func openDocumentLink(_ href: String) async -> Bool {
     guard model.page == .doc else { return false }
     if let url = URL(string: href), let scheme = url.scheme?.lowercased(),
@@ -889,12 +919,12 @@ final class PanelController {
     case .alertFirstButtonReturn:
       guard let text = await webHost.documentText() else { return false }
       guard generation == openGeneration else { return false }
-      let outcome = await documents.save(text, saveAs: false)
+      let outcome = await saveDocumentFiles(text)
       switch outcome {
       case .saved(let saved):
         let id = documents.ensureID(saved.id)
         await webHost.markDocumentSaved(
-          text: text, fileName: saved.fileName, documentId: id)
+          text: saved.text, fileName: saved.fileName, documentId: id)
         capture.showSavedNotice(Strings.captureSaved, path: saved.url)
         let currentText = await webHost.documentText() ?? text
         guard currentText == text else { return false }
@@ -921,14 +951,14 @@ final class PanelController {
     guard documentID == documents.documentID else {
       return #"{"status":"failed"}"#
     }
-    let outcome = await documents.save(text, saveAs: false)
+    let outcome = await saveDocumentFiles(text)
     switch outcome {
     case .saved(let saved):
       let id = documents.ensureID(saved.id)
       capture.showSavedNotice(Strings.captureSaved, path: saved.url)
       return BridgeJSON.object([
         "status": .string("saved"), "fileName": .string(saved.fileName),
-        "documentId": .string(id), "text": .string(text),
+        "documentId": .string(id), "text": .string(saved.text),
       ]).canonical()
     case .canceled: return #"{"status":"canceled"}"#
     case .failed: return #"{"status":"failed"}"#

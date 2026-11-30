@@ -172,6 +172,12 @@ const bridge = {
   docMode() {
     return doc.documentMode();
   },
+  docAssets(text: string) {
+    return doc.assetReferences(text);
+  },
+  docInsertImage(path: string, id: string | null) {
+    return doc.insertImage(path, id);
+  },
   docState() {
     return doc.state();
   },

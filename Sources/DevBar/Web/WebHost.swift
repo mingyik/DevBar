@@ -7,7 +7,7 @@ import os
 @MainActor
 @Observable
 final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate {
-  var documentImageBase: ((String) -> URL?)?
+  var documentImageBase: ((String?) -> URL?)?
   private(set) var webView: WKWebView
   private(set) var generation = 0
   private(set) var panelVisible = false
@@ -23,6 +23,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var onDocumentMode: ((String, String, String, String?) async -> Void)?
   var onDocumentLink: ((String) async -> Bool)?
   var onDocumentModeShortcut: (() -> Void)?
+  var onImageImport: ((Data, String?) -> String?)?
   var onDraftSnapshot: (([String: Any]) -> Void)?
   var onDocumentDirty: ((Bool) -> Void)?
 
@@ -172,6 +173,27 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       "return window.__devbar.docStatus(text)",
       arguments: ["text": textOverride as Any? ?? NSNull()], in: nil, contentWorld: .page
     ) as? [String: Any]
+  }
+
+  func documentAssets(in text: String) async -> [DocumentAssetReference]? {
+    guard
+      let raw = try? await webView.callAsyncJavaScript(
+        "return window.__devbar.docAssets(text)", arguments: ["text": text], in: nil,
+        contentWorld: .page) as? [[String: Any]]
+    else { return nil }
+    return raw.compactMap { entry in
+      guard let path = entry["path"] as? String, let from = entry["from"] as? Int,
+        let to = entry["to"] as? Int, from >= 0, to >= from, to <= text.utf16.count
+      else { return nil }
+      return DocumentAssetReference(path: path, range: NSRange(location: from, length: to - from))
+    }
+  }
+
+  func insertDocumentImage(_ path: String, documentID: String?) async {
+    _ = try? await webView.callAsyncJavaScript(
+      "return window.__devbar.docInsertImage(path, id)",
+      arguments: ["path": path, "id": documentID as Any? ?? NSNull()], in: nil,
+      contentWorld: .page)
   }
 
   func documentText() async -> String? {
@@ -374,9 +396,16 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     case "doc.cycleMode", "doc.toggleMode":
       onDocumentModeShortcut?()
       return "{}"
+    case "doc.importImage":
+      guard let encoded = payload["data"]?.stringValue,
+        encoded.utf8.count <= ((DocumentAssets.byteLimit + 2) / 3) * 4,
+        let bytes = Data(base64Encoded: encoded),
+        let path = onImageImport?(bytes, payload["documentId"]?.stringValue)
+      else { return "{}" }
+      return BridgeJSON.object(["path": .string(path)]).canonical()
     case "doc.image":
       guard let address = payload["address"]?.stringValue else { return "{}" }
-      let base = payload["documentId"]?.stringValue.flatMap { documentImageBase?($0) }
+      let base = documentImageBase?(payload["documentId"]?.stringValue)
       guard let source = await DocumentImage.load(address, relativeTo: base) else { return "{}" }
       return #"{"source":"# + BridgeJSON.quoted(source) + "}"
     case "doc.save":

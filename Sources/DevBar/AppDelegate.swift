@@ -54,7 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     panel.webHost.acceptsFiles = { [weak self] in
       self?.panel.model.page == .json || self?.panel.model.page == .doc
     }
-    panel.webHost.receivedFiles = { [weak fileDrop] urls in fileDrop?.receive(urls) }
+    panel.webHost.receivedFiles = { [weak self, weak fileDrop] urls in
+      Task {
+        if let first = urls.first, await self?.panel.importDroppedDocumentImage(first) == true {
+          return
+        }
+        fileDrop?.receive(urls)
+      }
+    }
     statusItem.installFileDrop(fileDrop)
     ShortcutActions.register(panel: panel, status: statusItem)
     terminalYield.start()

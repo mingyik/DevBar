@@ -8,6 +8,7 @@ export const strings = {
   copy: "复制",
   copied: "已复制",
   clear: "清空",
+  imageImportFailed: "无法导入图片（单张最多 8 MB）",
   saveDocument: "保存原文",
   modePreview: "预览",
   modeSplit: "分栏",

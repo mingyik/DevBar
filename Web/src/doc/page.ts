@@ -82,6 +82,19 @@ export class DocPage {
         }),
       ),
     );
+    shell.view.dom.addEventListener(
+      "paste",
+      (event) => {
+        const file = Array.from(event.clipboardData?.files ?? []).find((item) =>
+          item.type.startsWith("image/"),
+        );
+        if (!file || this.mode !== "markdown" || !this.previewAllowed) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void this.pasteImage(file);
+      },
+      true,
+    );
     this.toggle = iconButton("preview", () => {
       this.cycleDisplayMode();
     });
@@ -371,6 +384,57 @@ export class DocPage {
       this.shell.updateInfo();
     }, 2600);
   }
+  private async pasteImage(file: File) {
+    if (file.size > 8 * 1024 * 1024) {
+      this.showMessage(strings.imageImportFailed);
+      return;
+    }
+    const id = this.documentID;
+    try {
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      if (this.documentID !== id) return;
+      const reply = await post("doc.importImage", { data, documentId: id });
+      if (typeof reply.path !== "string") throw new Error();
+      this.insertImage(reply.path, id);
+    } catch {
+      this.showMessage(strings.imageImportFailed);
+    }
+  }
+  insertImage(path: string, id: string | null) {
+    if (
+      this.documentID !== id ||
+      this.mode !== "markdown" ||
+      !this.previewAllowed
+    )
+      return false;
+    const view = this.shell.view;
+    view.dispatch(view.state.replaceSelection(`![](${path})`), {
+      userEvent: "input.paste",
+      annotations: isolateHistory.of("full"),
+    });
+    return true;
+  }
+  assetReferences(text: string) {
+    const references: { path: string; from: number; to: number }[] = [];
+    markdown()
+      .language.parser.parse(text)
+      .iterate({
+        enter(node) {
+          if (node.name !== "Image") return;
+          const url = node.node.getChild("URL");
+          if (!url) return;
+          const path = text.slice(url.from, url.to);
+          if (path.startsWith("assets/"))
+            references.push({ path, from: url.from, to: url.to });
+        },
+      });
+    return references;
+  }
   async save(needsLocation = false) {
     const snapshot = this.text();
     const canSave = this.dirty() || (needsLocation && snapshot.length > 0);
@@ -383,7 +447,19 @@ export class DocPage {
         documentId: this.documentID,
       });
       if (reply.status === "saved") {
-        this.savedText = typeof reply.text === "string" ? reply.text : snapshot;
+        const savedText =
+          typeof reply.text === "string" ? reply.text : snapshot;
+        if (savedText !== snapshot && this.text() === snapshot) {
+          this.shell.view.dispatch({
+            changes: {
+              from: 0,
+              to: this.shell.view.state.doc.length,
+              insert: savedText,
+            },
+            userEvent: "devbar.save",
+          });
+        }
+        this.savedText = savedText;
         if (typeof reply.documentId === "string")
           this.documentID = reply.documentId;
         if (typeof reply.fileName === "string")

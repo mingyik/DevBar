@@ -18,6 +18,7 @@ enum DocumentOpenError: Error {
 }
 
 struct SavedDocument: Equatable {
+  let text: String
   let id: String
   let url: URL
   let fileName: String
@@ -81,6 +82,14 @@ final class DocumentSession {
   private let draftRoot: URL?
   private let cachesDrafts: Bool
   private var cacheID = UUID().uuidString
+
+  var imageBase: URL {
+    url ?? cacheRoot.appending(path: documentID ?? cacheID).appending(path: "draft.md")
+  }
+
+  func importImage(_ bytes: Data) throws -> String {
+    try DocumentAssets.write(bytes, in: imageBase.deletingLastPathComponent())
+  }
 
   private var cacheRoot: URL {
     draftRoot ?? DataLocations.root.appending(path: "Markdown/Temp")
@@ -153,10 +162,7 @@ final class DocumentSession {
     let name = snapshot["fileName"] as? String
     let id = documentID ?? cacheID
     let folder = cacheRoot.appending(path: id)
-    if text.isEmpty && name == nil {
-      if FileManager.default.fileExists(atPath: folder.path) {
-        try FileManager.default.removeItem(at: folder)
-      }
+    if text.isEmpty && name == nil && !FileManager.default.fileExists(atPath: folder.path) {
       return
     }
     let metadata = DraftMetadata(
@@ -312,7 +318,9 @@ final class DocumentSession {
     return documentID!
   }
 
-  func save(_ text: String, saveAs: Bool) async -> DocumentSaveOutcome {
+  func save(
+    _ text: String, saveAs: Bool, references: [DocumentAssetReference] = []
+  ) async -> DocumentSaveOutcome {
     guard !saveInProgress else { return .failed }
     saveInProgress = true
     defer { saveInProgress = false }
@@ -326,13 +334,14 @@ final class DocumentSession {
       target = chosen
       checksExisting = false
     }
+    let source = url == nil ? imageBase.deletingLastPathComponent() : nil
     let expected = signature
     let hadBOM = hadBOM
     let newline = newline
     enum DiskFailure: Error { case missing, externalChanged, failed }
     let written = await Task.detached(priority: .userInitiated) {
       () -> Result<
-        FileSignature, DiskFailure
+        (FileSignature, String), DiskFailure
       > in
       if checksExisting {
         guard FileManager.default.fileExists(atPath: target.path) else {
@@ -343,23 +352,33 @@ final class DocumentSession {
         }
         guard current.matches(expected) else { return .failure(.externalChanged) }
       }
-      let data = DocumentFile.encode(text, hadBOM: hadBOM, newline: newline)
+      var created: [URL] = []
+      var savedText = text
       do {
+        if let source {
+          savedText = try DocumentAssets.copy(
+            references, text: text, from: source, to: target.deletingLastPathComponent(),
+            created: &created)
+        }
+        let data = DocumentFile.encode(savedText, hadBOM: hadBOM, newline: newline)
         try data.write(to: target, options: .atomic)
       } catch {
+        for file in created { try? FileManager.default.removeItem(at: file) }
         return .failure(.failed)
       }
       guard let signature = DocumentFile.signature(of: target) else {
         return .failure(.failed)
       }
-      return .success(signature)
+      return .success((signature, savedText))
     }.value
+    let savedText: String
     switch written {
     case .failure(.missing): return .missing
     case .failure(.externalChanged): return .externalChanged
     case .failure(.failed): return .failed
-    case .success(let signature):
+    case .success(let (signature, text)):
       self.signature = signature
+      savedText = text
     }
     if url == nil { removeDraft(id: documentID ?? cacheID) }
     url = target
@@ -367,7 +386,7 @@ final class DocumentSession {
     addRecent(target)
     return .saved(
       SavedDocument(
-        id: documentID ?? UUID().uuidString, url: target,
+        text: savedText, id: documentID ?? UUID().uuidString, url: target,
         fileName: target.lastPathComponent))
   }
 
