@@ -3,10 +3,10 @@ import { isDirty, nextDisplayMode } from "../src/doc/mode";
 import { isCurrentDocumentMessage } from "../src/doc/state";
 
 describe("Markdown display modes", () => {
-  it("cycles edit, preview, side-by-side", () => {
+  it("toggles between split and preview", () => {
     expect(nextDisplayMode("source")).toBe("preview");
     expect(nextDisplayMode("preview")).toBe("split");
-    expect(nextDisplayMode("split")).toBe("source");
+    expect(nextDisplayMode("split")).toBe("preview");
   });
 });
 

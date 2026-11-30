@@ -15,7 +15,8 @@ final class PanelController {
   let storage = StorageSettings()
   let clipboard: ClipboardController
   let documents: DocumentSession
-  private var documentMode = "source"
+  private var documentMode = "split"
+  private var documentPreviewCustomSize: CGSize?
   private var openGeneration = 0
   private var documentAlertVisible = false
   private let host: NSHostingView<PanelView>
@@ -27,6 +28,7 @@ final class PanelController {
   private var applyingLayout = false
   private var previousPage: PanelModel.Page?
   private var windowMoveObserver: NSObjectProtocol?
+  private var windowResizeObserver: NSObjectProtocol?
   private var clipboardPreview: NSPanel?
   private var clipboardPreviewItemID: UUID?
   private var clipboardPreviewState: ClipboardHoverPreviewState?
@@ -122,12 +124,6 @@ final class PanelController {
       self?.model.documentDirty = dirty
     }
     webHost.autoImport = model.autoImport
-    webHost.documentSolidReading = model.documentSolidReading
-    webHost.onToggleDocumentSolidReading = { [weak self] in
-      guard let self else { return false }
-      self.model.documentSolidReading.toggle()
-      return self.model.documentSolidReading
-    }
     webHost.documentImageBase = { [weak self] id in
       guard let self, documents.documentID == id else { return nil }
       return documents.url
@@ -195,6 +191,22 @@ final class PanelController {
         self.windowUserMoved = true
       }
     }
+    windowResizeObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didResizeNotification, object: panel, queue: nil
+    ) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.allowsPreviewResize, self.panel.isVisible, !self.applyingLayout else {
+          return
+        }
+        let sidebar =
+          self.model.documentSidebarVisible ? self.model.documentSidebarWidth + 0.7 : 0
+        let contentWidth = max(0, self.panel.frame.width - sidebar)
+        self.documentPreviewCustomSize = CGSize(
+          width: contentWidth, height: self.panel.frame.height)
+        self.model.documentContentWidth = contentWidth
+        self.windowUserMoved = true
+      }
+    }
     model.onPageChange = { [weak self] in
       guard let self else { return }
       let previous = self.previousPage
@@ -207,9 +219,28 @@ final class PanelController {
     watchSize()
   }
 
+  private var allowsPreviewResize: Bool {
+    model.page == .doc && !model.dropActive && model.documentDisplay == "preview"
+  }
+
+  private func updatePanelResizability(visibleFrame: CGRect) {
+    if allowsPreviewResize {
+      if !panel.styleMask.contains(.resizable) {
+        panel.styleMask.insert(.resizable)
+      }
+      panel.minSize = CGSize(width: 420, height: 360)
+      panel.maxSize = visibleFrame.size
+    } else if panel.styleMask.contains(.resizable) {
+      panel.styleMask.remove(.resizable)
+    }
+  }
+
   private func finishPageChange(from previous: PanelModel.Page?, to next: PanelModel.Page) {
     panel.isMovableByWindowBackground = [.doc, .json].contains(next)
-    if previous != next { windowUserMoved = false }
+    if previous != next {
+      windowUserMoved = false
+      documentPreviewCustomSize = nil
+    }
     if previous == .clipboard, next != .clipboard { releaseClipboardVisualCaches() }
     if next == .clipboard, clipboard.needsVisualCacheReload {
       Task { await clipboard.restoreVisualCaches() }
@@ -283,6 +314,7 @@ final class PanelController {
 
   private func finishDismiss() {
     layoutAnimationTask?.cancel()
+    documentPreviewCustomSize = nil
     panel.orderOut(nil)
     previewHideTask?.cancel()
     hideClipboardPreview()
@@ -615,17 +647,24 @@ final class PanelController {
         enlarged: model.enlarged, split: model.documentSplit,
         sidebar: model.documentSidebarVisible, screenFrame: layoutFrame,
         visibleFrame: layoutVisible)
-      size = layout.panelSize
       if model.documentSidebarWidth != layout.sidebarWidth {
         model.documentSidebarWidth = layout.sidebarWidth
       }
       sidebar = model.documentSidebarVisible ? model.documentSidebarWidth + 0.7 : 0
-      let contentWidth = max(0, layout.panelSize.width - sidebar)
+      if allowsPreviewResize, let custom = documentPreviewCustomSize {
+        let customWidth = min(layoutVisible.width, max(420, custom.width + sidebar))
+        let customHeight = min(layoutVisible.height, max(360, custom.height))
+        size = CGSize(width: customWidth, height: customHeight)
+      } else {
+        size = layout.panelSize
+      }
+      let contentWidth = max(0, size.width - sidebar)
       documentContentWidthChanged = abs(model.documentContentWidth - contentWidth) >= 0.5
       if documentContentWidthChanged { model.documentContentWidth = contentWidth }
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
     }
+    updatePanelResizability(visibleFrame: layoutVisible)
     let frame: CGRect
     if keepTrailingEdge {
       frame = PanelLayout.clamp(
@@ -693,13 +732,19 @@ final class PanelController {
   private func handleDocumentMode(
     _ mode: String, text _: String, docMode _: String, documentID: String?
   ) async {
-    let resolved = ["source", "preview", "split"].contains(mode) ? mode : "source"
+    let resolved = ["source", "preview", "split"].contains(mode) ? mode : "split"
     guard documentID == documents.documentID else { return }
     let changed = documentMode != resolved
+    let hadCustomPreviewSize = documentPreviewCustomSize != nil
+    if resolved != "preview" {
+      documentPreviewCustomSize = nil
+    }
     documentMode = resolved
     model.documentDisplay = resolved
     model.documentSplit = resolved == "split"
-    if changed { reposition(animated: false, anchorTrailingEdge: true) }
+    if changed || hadCustomPreviewSize {
+      reposition(animated: false, anchorTrailingEdge: true)
+    }
   }
 
   private func toggleDocumentSidebar() {

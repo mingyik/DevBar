@@ -67,17 +67,21 @@ import Testing
   }
   #expect(ready1)
   host.showScreen("doc")
-  let initialEditMode = await waitUntil {
+  let initialSplitMode = await waitUntil {
     (try? await host.webView.evaluateJavaScript(
       """
       (() => {
         const v = document.querySelector('#doc .cm-content')?.cmTile?.root?.view;
+        const c = document.querySelector('#doc .page-content');
+        const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
-        return !!v && v.state.doc.toString() === '' && p?.hidden === true;
+        return !!v && v.state.doc.toString() === ''
+          && c?.classList.contains('split') === true
+          && s?.hidden === false && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
-  #expect(initialEditMode)
+  #expect(initialSplitMode)
 
   host.importFile(text: "# Session Title", name: "note.md", document: true)
   host.toggleDocumentMode()
@@ -86,8 +90,10 @@ import Testing
       """
       (() => {
         const v = document.querySelector('#doc .cm-content')?.cmTile?.root?.view;
+        const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
-        return v?.state.doc.toString() === '# Session Title' && p?.hidden === false;
+        return v?.state.doc.toString() === '# Session Title'
+          && s?.hidden === true && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
@@ -107,8 +113,10 @@ import Testing
       """
       (() => {
         const v = document.querySelector('#doc .cm-content')?.cmTile?.root?.view;
+        const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
-        return v?.state.doc.toString() === '# Session Title' && p?.hidden === false;
+        return v?.state.doc.toString() === '# Session Title'
+          && s?.hidden === true && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
@@ -117,18 +125,22 @@ import Testing
   let restartedStore = ScreenStateStore(directory: root, inMemory: true)
   let restartedHost = WebHost(theme: theme, webRoot: webDist, store: restartedStore)
   restartedHost.setPanelVisible(true)
-  let restartedEmptyEdit = await waitUntil {
+  let restartedEmptySplit = await waitUntil {
     (try? await restartedHost.webView.evaluateJavaScript(
       """
       (() => {
         if (!window.__devbar) return false;
         const v = document.querySelector('#doc .cm-content')?.cmTile?.root?.view;
+        const c = document.querySelector('#doc .page-content');
+        const s = document.querySelector('#doc .source');
         const p = document.querySelector('#doc .preview');
-        return !!v && v.state.doc.toString() === '' && p?.hidden === true;
+        return !!v && v.state.doc.toString() === ''
+          && c?.classList.contains('split') === true
+          && s?.hidden === false && p?.hidden === false;
       })()
       """)) as? Bool == true
   }
-  #expect(restartedEmptyEdit)
+  #expect(restartedEmptySplit)
 }
 
 @MainActor private func waitUntil(

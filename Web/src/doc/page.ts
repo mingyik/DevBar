@@ -45,7 +45,7 @@ export class DocPage {
   private mode: DocMode = "markdown";
   private languageMode: DocMode = "markdown";
   private locked = false;
-  private display: DisplayMode = "source";
+  private display: DisplayMode = "split";
   private savedText = "";
   private documentID: string | null = null;
   private previewAllowed = true;
@@ -62,8 +62,6 @@ export class DocPage {
   private toggle: HTMLButtonElement;
   private clearButton: HTMLButtonElement;
   private exportButton: HTMLButtonElement;
-  private readingButton: HTMLButtonElement;
-  private solidReading = false;
   private lastReportedDirty: boolean | null = null;
   private previewActions = element(
     "div",
@@ -93,14 +91,7 @@ export class DocPage {
     this.exportButton = iconButton("exportImage", () => {
       void this.export();
     });
-    this.readingButton = iconButton("solidReading", () => {
-      void this.toggleSolidReading();
-    });
-    this.previewActions.append(
-      this.clearButton,
-      this.exportButton,
-      this.readingButton,
-    );
+    this.previewActions.append(this.clearButton, this.exportButton);
     shell.content.append(this.previewActions);
     shell.preview.classList.add("prose");
     if (typeof ResizeObserver !== "undefined") {
@@ -174,6 +165,7 @@ export class DocPage {
       }, 400);
       this.afterEdit();
     };
+    this.shell.setDisplay(this.display);
     this.updateControls();
   }
   private theme() {
@@ -236,7 +228,7 @@ export class DocPage {
       fileName === null ||
       ["md", "markdown", "mmd", "mermaid"].includes(extension ?? "");
     if (!this.previewAllowed) this.display = "source";
-    else if (display) this.display = display;
+    else if (display) this.display = display === "source" ? "split" : display;
     this.shell.view.dispatch({
       changes: { from: 0, to: this.shell.view.state.doc.length, insert: text },
       effects: documentMetadata.of({
@@ -287,15 +279,6 @@ export class DocPage {
     setButtonLabel(this.clearButton, strings.clear);
     this.exportButton.hidden = !this.previewAllowed;
     setButtonLabel(this.exportButton, strings.exportImage);
-    setIcon(
-      this.readingButton,
-      this.solidReading ? "glassReading" : "solidReading",
-    );
-    setButtonLabel(
-      this.readingButton,
-      this.solidReading ? strings.glassReading : strings.solidReading,
-    );
-    this.readingButton.setAttribute("aria-pressed", String(this.solidReading));
     this.previewActions.hidden = false;
     const dirty = this.dirty();
     if (dirty !== this.lastReportedDirty) {
@@ -412,16 +395,6 @@ export class DocPage {
     this.shell.replace("", "devbar.clear");
     this.locked = false;
     this.setMode("markdown");
-  }
-  setSolidReading(solid: boolean) {
-    this.solidReading = solid;
-    this.updateControls();
-  }
-  private async toggleSolidReading() {
-    const reply = await post("doc.toggleReading", {});
-    if (typeof reply.solid === "boolean") {
-      this.setSolidReading(reply.solid);
-    }
   }
   togglePreview() {
     this.cycleDisplayMode();
@@ -574,12 +547,10 @@ export class DocPage {
     });
     this.display = !this.previewAllowed
       ? "source"
-      : (state.display ??
-        (state.view === "preview"
-          ? "preview"
-          : state.view === "split"
-            ? "split"
-            : "source"));
+      : state.display === "preview" ||
+          (!state.display && state.view === "preview")
+        ? "preview"
+        : "split";
     this.savedText =
       typeof state.savedText === "string"
         ? state.savedText

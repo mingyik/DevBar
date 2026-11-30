@@ -222,9 +222,6 @@ async function start(): Promise<void> {
   if (reply.settings && typeof reply.settings === "object") {
     const settings = reply.settings as Record<string, unknown>;
     autoImport = settings.autoImport !== false;
-    if (typeof settings.documentSolidReading === "boolean") {
-      doc.setSolidReading(settings.documentSolidReading);
-    }
   }
 }
 async function show(page: Page): Promise<void> {

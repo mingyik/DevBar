@@ -86,10 +86,10 @@ final class PanelModel {
   var dropDocument = false
   var documentSidebarVisible = false
   var documentSplit = false
-  var documentDisplay = "source"
+  var documentDisplay = "split"
   var documentDirty = false
   var documentSplitButtonTarget: String {
-    documentDisplay == "split" ? "source" : "split"
+    documentDisplay == "preview" ? "split" : "preview"
   }
   var documentSidebarPresentationWidth: CGFloat = 0
   var documentSidebarWidth: CGFloat = PanelLayout.sidebarWidth

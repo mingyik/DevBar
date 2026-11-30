@@ -648,7 +648,7 @@ import Testing
     controller.panel.setFrame(initialFrame, display: true)
     try await Task.sleep(for: .milliseconds(100))
     let toolbarCorner = try await waitForToolbarCornerStable()
-    for mode in ["split", "preview", "source"] {
+    for mode in ["preview", "split", "preview"] {
       controller.webHost.setDocumentDisplay(mode)
       for _ in 0..<100 {
         if controller.model.documentDisplay == mode { break }
@@ -700,11 +700,11 @@ import Testing
       const reading = previewActions.querySelector('.icon-solidReading');
       return content.classList.contains('split') && editorActions === null
         && content.querySelector('.icon-save') === null
-        && clear !== null && image !== null && reading !== null
+        && clear !== null && image !== null && reading === null
         && getComputedStyle(toolbar).display === 'none'
         && getComputedStyle(content.querySelector('.file-label')).display === 'none'
-        && getComputedStyle(reading).display === 'flex'
-        && getComputedStyle(reading).justifyContent === 'center'
+        && getComputedStyle(clear).display === 'flex'
+        && getComputedStyle(clear).justifyContent === 'center'
         && getComputedStyle(content.querySelector('.preview')).bottom === '0px';
     })()
     """)
@@ -800,15 +800,71 @@ import Testing
   #expect(!panel.hidesOnDeactivate)
 }
 
-@MainActor @Test func documentSplitButtonTogglesBetweenSplitAndSource() {
+@MainActor @Test func documentModeButtonTogglesBetweenSplitAndPreview() {
   let defaults = UserDefaults(suiteName: "devbar.doc.split.\(UUID())")!
   let model = PanelModel(defaults: defaults)
-  model.documentDisplay = "source"
-  #expect(model.documentSplitButtonTarget == "split")
-  model.documentDisplay = "split"
-  #expect(model.documentSplitButtonTarget == "source")
+  #expect(model.documentDisplay == "split")
+  #expect(model.documentSplitButtonTarget == "preview")
   model.documentDisplay = "preview"
   #expect(model.documentSplitButtonTarget == "split")
+  model.documentDisplay = "source"
+  #expect(model.documentSplitButtonTarget == "preview")
+}
+
+@MainActor @Test func markdownPreviewResizeEnablesResizableAndResetsOnModeSwitch() async throws {
+  _ = NSApplication.shared
+  let suite = "devbar.doc.resize.\(UUID())"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(theme: ThemeManager(defaults: defaults), webRoot: webRoot)
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  let webView = controller.webHost.webView
+  for _ in 0..<200 {
+    if (try? await webView.evaluateJavaScript("!!window.__devbar")) as? Bool == true { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+
+  controller.webHost.setDocumentDisplay("preview")
+  for _ in 0..<100 {
+    if controller.model.documentDisplay == "preview" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(controller.model.documentDisplay == "preview")
+  #expect(controller.panel.styleMask.contains(.resizable))
+
+  let defaultPreviewSize = controller.panel.frame.size
+  var resized = controller.panel.frame
+  resized.size.width += 120
+  resized.size.height += 80
+  controller.panel.setFrame(resized, display: true)
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(abs(controller.panel.frame.width - (defaultPreviewSize.width + 120)) < 2)
+  #expect(abs(controller.panel.frame.height - (defaultPreviewSize.height + 80)) < 2)
+
+  controller.webHost.setDocumentDisplay("split")
+  for _ in 0..<100 {
+    if controller.model.documentDisplay == "split" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(controller.model.documentDisplay == "split")
+  #expect(!controller.panel.styleMask.contains(.resizable))
+  #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
+
+  controller.webHost.setDocumentDisplay("preview")
+  for _ in 0..<100 {
+    if controller.model.documentDisplay == "preview" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(abs(controller.panel.frame.width - defaultPreviewSize.width) < 2)
+  #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
 }
 
 @MainActor @Test func pageTitlesAndSwitchTooltipFollowUnifiedCopy() {

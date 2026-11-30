@@ -46,9 +46,7 @@ export function detectDocMode(text: string): DocMode {
 
 export type DisplayMode = "source" | "preview" | "split";
 export function nextDisplayMode(mode: DisplayMode): DisplayMode {
-  if (mode === "source") return "preview";
-  if (mode === "preview") return "split";
-  return "source";
+  return mode === "preview" ? "split" : "preview";
 }
 export function isDirty(text: string, savedText: string): boolean {
   return text !== savedText;
