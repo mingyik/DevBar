@@ -73,6 +73,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
   }
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    Task {
+      if let snapshot = await panel.webHost.documentSnapshot() {
+        try? panel.documents.cacheCurrentDraft(snapshot)
+      }
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   private func offerFilePreviewPermissions() {
     let key = "didOfferFilePreviewPermissions"
     guard !UserDefaults.standard.bool(forKey: key) else { return }

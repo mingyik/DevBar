@@ -83,7 +83,7 @@ final class PanelController {
     self.model = model
     self.theme = theme
     self.webHost = webHost
-    documents = DocumentSession(defaults: resolvedDefaults)
+    documents = DocumentSession(defaults: resolvedDefaults, cachesDrafts: defaults == nil)
     panel = DevBarPanel()
     host = NSHostingView(
       rootView: PanelView(
@@ -119,6 +119,9 @@ final class PanelController {
     webHost.onMemoryFlush = { [weak self] in self?.releaseHiddenVisualCaches() }
     webHost.saveDocument = { [weak self] text, id in
       await self?.saveDocument(text: text, documentID: id) ?? #"{"status":"failed"}"#
+    }
+    webHost.onDraftSnapshot = { [weak self] snapshot in
+      try? self?.documents.cacheCurrentDraft(snapshot)
     }
     webHost.onDocumentDirty = { [weak self] dirty in
       self?.model.documentDirty = dirty

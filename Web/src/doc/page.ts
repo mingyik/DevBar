@@ -47,6 +47,7 @@ export class DocPage {
   private locked = false;
   private display: DisplayMode = "preview";
   private savedText = "";
+  private draftTimer: ReturnType<typeof setTimeout> | undefined;
   private documentID: string | null = null;
   private previewAllowed = true;
   private saveInProgress = false;
@@ -163,6 +164,18 @@ export class DocPage {
         if (this.display === "preview" || this.display === "split")
           void this.render();
       }, 400);
+      clearTimeout(this.draftTimer);
+      const draft = this.state();
+      this.draftTimer = setTimeout(() => {
+        void post("doc.cacheDraft", {
+          text: draft.text,
+          fileName: draft.fileName ?? null,
+          documentId: draft.documentId ?? null,
+          docMode: draft.docMode ?? "markdown",
+          modeLocked: draft.modeLocked ?? false,
+          display: draft.display ?? "source",
+        });
+      }, 500);
       this.afterEdit();
     };
     this.shell.setDisplay(this.display);

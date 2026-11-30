@@ -164,3 +164,15 @@ import Testing
   #expect(!DocumentSidebarHoverZone.showsDelete(localX: 201, width: 200))
   #expect(!DocumentSidebarHoverZone.showsDelete(localX: 100, width: 0))
 }
+
+@MainActor
+@Test func documentSessionRestoresNamedEmptyDraft() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+  let session = DocumentSession(defaults: defaults, draftRoot: root)
+  try session.cacheCurrentDraft(["text": "", "fileName": "草稿"])
+  let restored = DocumentSession(defaults: defaults, draftRoot: root)
+  #expect(restored.drafts.first?.fileName == "草稿")
+  #expect(restored.drafts.first?.text == "")
+}

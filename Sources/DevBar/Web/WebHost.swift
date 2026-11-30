@@ -23,6 +23,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var onDocumentMode: ((String, String, String, String?) async -> Void)?
   var onDocumentLink: ((String) async -> Bool)?
   var onDocumentModeShortcut: (() -> Void)?
+  var onDraftSnapshot: (([String: Any]) -> Void)?
   var onDocumentDirty: ((Bool) -> Void)?
 
   private let previewImage = PreviewImage()
@@ -388,6 +389,11 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         payload["text"]?.stringValue ?? "",
         payload["docMode"]?.stringValue ?? "markdown",
         payload["documentId"]?.stringValue)
+      return "{}"
+    case "doc.cacheDraft":
+      var snapshot: [String: Any] = payload.compactMapValues(\.stringValue)
+      if case .bool(let locked) = payload["modeLocked"] { snapshot["modeLocked"] = locked }
+      onDraftSnapshot?(snapshot)
       return "{}"
     case "doc.dirty":
       if case .bool(let dirty) = payload["dirty"] {

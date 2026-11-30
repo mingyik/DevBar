@@ -48,6 +48,13 @@ struct DocumentDraft: Identifiable, Equatable {
   }
 }
 
+private struct DraftMetadata: Codable {
+  let fileName: String?
+  let docMode: String
+  let modeLocked: Bool
+  let display: String
+}
+
 enum DocumentSaveOutcome: Equatable {
   case saved(SavedDocument)
   case canceled
@@ -71,7 +78,19 @@ final class DocumentSession {
   private var newline = "\n"
   private var saveInProgress = false
 
-  init(defaults: UserDefaults = .standard) {
+  private let draftRoot: URL?
+  private let cachesDrafts: Bool
+  private var cacheID = UUID().uuidString
+
+  private var cacheRoot: URL {
+    draftRoot ?? DataLocations.root.appending(path: "Markdown/Temp")
+  }
+
+  init(
+    defaults: UserDefaults = .standard, draftRoot: URL? = nil, cachesDrafts: Bool = false
+  ) {
+    self.cachesDrafts = cachesDrafts || draftRoot != nil
+    self.draftRoot = draftRoot
     self.defaults = defaults
     let paths = defaults.stringArray(forKey: Self.recentKey) ?? []
     let supportedExtensions = Set(FileRoute.documentExtensions)
@@ -87,6 +106,67 @@ final class DocumentSession {
     if recent.map(\.path) != paths {
       defaults.set(recent.map(\.path), forKey: Self.recentKey)
     }
+    if self.cachesDrafts { restoreDrafts() }
+  }
+
+  private func restoreDrafts() {
+    let manager = FileManager.default
+    let folders =
+      (try? manager.contentsOfDirectory(
+        at: cacheRoot,
+        includingPropertiesForKeys: [
+          .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey,
+        ]
+      )) ?? []
+    var recovered: [(DocumentDraft, Date)] = []
+    for folder in folders {
+      guard UUID(uuidString: folder.lastPathComponent) != nil,
+        let info = try? folder.resourceValues(forKeys: [
+          .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey,
+        ]), info.isDirectory == true, info.isSymbolicLink != true
+      else { continue }
+      let date = info.contentModificationDate ?? .distantPast
+      if let data = try? Data(contentsOf: folder.appending(path: "meta.json")),
+        let metadata = try? JSONDecoder().decode(DraftMetadata.self, from: data),
+        let text = try? String(contentsOf: folder.appending(path: "draft.md"), encoding: .utf8),
+        !text.isEmpty || metadata.fileName != nil
+      {
+        recovered.append(
+          (
+            DocumentDraft(
+              id: folder.lastPathComponent, fileName: metadata.fileName, text: text,
+              savedText: "", docMode: metadata.docMode, modeLocked: metadata.modeLocked,
+              display: metadata.display, url: nil, signature: nil, hadBOM: false, newline: "\n"),
+            date
+          ))
+      } else if date < Date().addingTimeInterval(-7 * 24 * 60 * 60) {
+        try? manager.removeItem(at: folder)
+      }
+    }
+    drafts = recovered.sorted { $0.1 > $1.1 }.map(\.0)
+  }
+
+  func cacheCurrentDraft(_ snapshot: [String: Any]) throws {
+    guard cachesDrafts, url == nil, snapshot["documentId"] as? String == documentID,
+      let text = snapshot["text"] as? String
+    else { return }
+    let name = snapshot["fileName"] as? String
+    let id = documentID ?? cacheID
+    let folder = cacheRoot.appending(path: id)
+    if text.isEmpty && name == nil {
+      if FileManager.default.fileExists(atPath: folder.path) {
+        try FileManager.default.removeItem(at: folder)
+      }
+      return
+    }
+    let metadata = DraftMetadata(
+      fileName: name, docMode: snapshot["docMode"] as? String ?? "markdown",
+      modeLocked: snapshot["modeLocked"] as? Bool ?? false,
+      display: snapshot["display"] as? String ?? "source")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(text.utf8).write(to: folder.appending(path: "draft.md"), options: .atomic)
+    try JSONEncoder().encode(metadata).write(
+      to: folder.appending(path: "meta.json"), options: .atomic)
   }
 
   var recentEntries: [(url: URL, exists: Bool)] {
@@ -110,6 +190,7 @@ final class DocumentSession {
 
   func removeDraft(id: String) {
     drafts.removeAll { $0.id == id }
+    if cachesDrafts { try? FileManager.default.removeItem(at: cacheRoot.appending(path: id)) }
   }
 
   func clearSidebarEntries() {
@@ -117,9 +198,7 @@ final class DocumentSession {
       recent = []
       defaults.set([String](), forKey: Self.recentKey)
     }
-    if !drafts.isEmpty {
-      drafts = []
-    }
+    for draft in drafts { removeDraft(id: draft.id) }
   }
 
   func resolveDocumentLink(_ href: String) -> URL? {
@@ -169,6 +248,7 @@ final class DocumentSession {
   }
 
   func adopt(_ opened: OpenedDocument) {
+    cacheID = UUID().uuidString
     url = opened.url
     documentID = opened.id
     hadBOM = opened.hadBOM
@@ -178,7 +258,7 @@ final class DocumentSession {
   }
 
   /// Keeps an unsaved document in memory when the user opens another file.
-  /// Draft contents are intentionally session-only and never written to logs or defaults.
+  /// Standalone drafts also have a recovery copy.
   @discardableResult
   func stashDraft(_ snapshot: [String: Any]) -> DocumentDraft? {
     guard let text = snapshot["text"] as? String, requiresDraft(snapshot),
@@ -186,7 +266,8 @@ final class DocumentSession {
     else { return nil }
     let savedText = snapshot["savedText"] as? String ?? text
 
-    let id = documentID ?? UUID().uuidString
+    try? cacheCurrentDraft(snapshot)
+    let id = documentID ?? cacheID
     documentID = id
     let draft = DocumentDraft(
       id: id,
@@ -208,7 +289,7 @@ final class DocumentSession {
   func requiresDraft(_ snapshot: [String: Any]) -> Bool {
     guard let text = snapshot["text"] as? String else { return false }
     let savedText = snapshot["savedText"] as? String ?? text
-    return url == nil ? !text.isEmpty : text != savedText
+    return url == nil ? !text.isEmpty || snapshot["fileName"] is String : text != savedText
   }
 
   func draft(id: String) -> DocumentDraft? {
@@ -280,8 +361,9 @@ final class DocumentSession {
     case .success(let signature):
       self.signature = signature
     }
+    if url == nil { removeDraft(id: documentID ?? cacheID) }
     url = target
-    if documentID == nil { documentID = UUID().uuidString }
+    if documentID == nil { documentID = cacheID }
     addRecent(target)
     return .saved(
       SavedDocument(
