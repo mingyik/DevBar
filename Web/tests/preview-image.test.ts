@@ -7,6 +7,13 @@ it("checks scaled dimensions and area before allocating PNG", () => {
   expect(imageDimensions(8192, 100)).toEqual({ width: 16384, height: 200 });
   expect(imageDimensions(8193, 100)).toBeNull();
   expect(imageDimensions(4001, 4000)).toBeNull();
+  expect(imageDimensions(794, 16384, 2, "doc")).toEqual({
+    width: 1588,
+    height: 32768,
+  });
+  expect(imageDimensions(794, 16384.5, 2, "doc")).toBeNull();
+  expect(imageDimensions(1000, 16384, 2, "doc")).toBeNull();
+  expect(imageDimensions(794, 8192.5)).toBeNull();
   expect(imageDimensions(0, 5)).toBeNull();
   expect(imageDimensions(NaN, 5)).toBeNull();
 });

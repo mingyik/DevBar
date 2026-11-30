@@ -15,12 +15,14 @@ import os
   var writesClipboard = true
   private(set) var lastSavedPath: String?
 
-  static func dimensions(width: Double, height: Double) -> (Int, Int)? {
-    guard width.isFinite, height.isFinite, width > 0, height > 0, width <= 8192, height <= 8192
+  static func dimensions(width: Double, height: Double, page: String = "json") -> (Int, Int)? {
+    let maximumPixelHeight = page == "doc" ? 32_768 : 16_384
+    guard width.isFinite, height.isFinite, width > 0, height > 0,
+      width <= 8192, height <= Double(maximumPixelHeight) / 2
     else { return nil }
     let w = Int(ceil(width * 2))
     let h = Int(ceil(height * 2))
-    guard w <= 16384, h <= 16384, w * h <= 64_000_000 else { return nil }
+    guard w * h <= 64_000_000 else { return nil }
     return (w, h)
   }
 
@@ -66,6 +68,9 @@ import os
       \(safeCSS)
       \(backdrop)
       html,body{margin:0;display:block;height:auto;overflow:visible}
+      /* Reserve the full viewport for document pixels on every tile. */
+      html{scrollbar-width:none}
+      html::-webkit-scrollbar{display:none}
       html body .snapshot-root{display:block;visibility:visible;position:static;left:auto;top:auto;height:auto;overflow:visible}
       </style></head><body>\(html)</body></html>
       """
@@ -84,7 +89,7 @@ import os
     guard page == "json" || page == "doc", !busy, !html.isEmpty else {
       return #"{"status":"failed"}"#
     }
-    guard Self.dimensions(width: width, height: height) != nil else {
+    guard let pixels = Self.dimensions(width: width, height: height, page: page) else {
       return #"{"status":"tooLarge"}"#
     }
     busy = true
@@ -96,15 +101,13 @@ import os
       }
     }
     guard let host = host ?? NSApp?.keyWindow?.contentView else { return #"{"status":"failed"}"# }
-    let view = ensureCanvas(width: width, height: min(height, 512), host: host)
+    let viewportHeight: Double = page == "doc" ? 1024 : 512
+    let view = ensureCanvas(width: width, height: min(height, viewportHeight), host: host)
     let loaded = await load(
       Self.snapshotDocument(html: html, css: css, theme: theme, background: background), in: view)
     guard loaded else { return #"{"status":"failed"}"# }
     try? await Task.sleep(for: .milliseconds(200))
     let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-    guard let pixels = Self.dimensions(width: width, height: height) else {
-      return #"{"status":"tooLarge"}"#
-    }
     do {
       let bitmap = try await tiledSnapshot(
         view, width: width, height: height, pixels: pixels, scale: scale)

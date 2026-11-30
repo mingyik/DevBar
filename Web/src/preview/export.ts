@@ -10,10 +10,16 @@ export function imageDimensions(
   width: number,
   height: number,
   scale = 2,
+  kind: PreviewExportTarget["kind"] = "json",
 ): { width: number; height: number } | null {
+  const maximumPixelHeight = kind === "doc" ? 32768 : 16384;
   const w = Math.ceil(width * scale),
     h = Math.ceil(height * scale);
-  return w > 0 && h > 0 && w <= 16384 && h <= 16384 && w * h <= 64000000
+  return w > 0 &&
+    h > 0 &&
+    w <= 16384 &&
+    h <= maximumPixelHeight &&
+    w * h <= 64000000
     ? { width: w, height: h }
     : null;
 }
@@ -61,7 +67,7 @@ export async function exportPreview(
     await document.fonts.ready;
     const width = root.getBoundingClientRect().width,
       height = root.scrollHeight;
-    if (!imageDimensions(width, height)) {
+    if (!imageDimensions(width, height, 2, shell.kind)) {
       shell.updateInfo(strings.imageTooLarge);
       return;
     }
