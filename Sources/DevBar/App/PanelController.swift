@@ -826,6 +826,7 @@ final class PanelController {
   }
 
   private func removeSidebarEntry(_ entry: DocumentSidebarEntry, destructive: Bool) async {
+    let display = model.documentSplit ? "split" : "preview"
     var savedURL: URL?
     if destructive {
       let alert = NSAlert()
@@ -884,15 +885,43 @@ final class PanelController {
     do {
       try documents.removeSidebarEntry(entry, trash: destructive)
       if let savedURL { documents.removeRecent(savedURL) }
-      if entry.selected {
-        model.documentDirty = false
-        model.documentDisplay = "split"
-        documentPreviewCustomSize = nil
-        reposition(animated: false, anchorTrailingEdge: true)
-        webHost.resetDocument()
-      }
+      if entry.selected { await showSidebarSuccessor(afterRemoving: entry.id, display: display) }
     } catch {
       model.toast = Strings.documentActionFailed
+    }
+  }
+
+  private func showSidebarSuccessor(afterRemoving id: String, display: String) async {
+    // The active document is the first sidebar entry. After removal the
+    // remaining entries are already in the order shown to the user.
+    let remaining = documents.sidebarEntries(dirty: false).filter { $0.id != id }
+    let nextDisplay = remaining.isEmpty ? "preview" : display
+    model.documentDirty = false
+    model.documentDisplay = nextDisplay
+    documentPreviewCustomSize = nil
+    if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
+    webHost.resetDocument(display: nextDisplay)
+
+    for candidate in remaining {
+      if let id = candidate.draftID {
+        guard let draft = documents.draft(id: id),
+          webHost.importDocumentDraft(draft, display: nextDisplay)
+        else { continue }
+        _ = documents.activateDraft(id: id)
+        return
+      }
+      if let url = candidate.url, case .success(let opened) = await documents.read(url),
+        webHost.importDocument(opened, display: nextDisplay)
+      {
+        documents.adopt(opened)
+        return
+      }
+    }
+
+    if nextDisplay == "split" {
+      model.documentDisplay = "preview"
+      if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
+      webHost.resetDocument(display: "preview")
     }
   }
 
@@ -1088,7 +1117,7 @@ final class PanelController {
   }
 
   private func saveDocument(text: String, documentID: String?) async -> String {
-    guard documentID == documents.documentID else {
+    guard !sidebarActionInProgress, documentID == documents.documentID else {
       return #"{"status":"failed"}"#
     }
     let outcome = await saveDocumentFiles(text)

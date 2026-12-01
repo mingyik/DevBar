@@ -109,7 +109,11 @@ const bridge = {
         break;
       case "doc.reset":
         await transitions.catch(() => {});
-        await doc.restore({ text: "", savedText: "", display: "split" });
+        await doc.restore({
+          text: "",
+          savedText: "",
+          display: payload.display === "split" ? "split" : "preview",
+        });
         break;
       case "doc.exportImage":
         await transitions.catch(() => {});

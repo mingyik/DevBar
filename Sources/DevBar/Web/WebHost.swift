@@ -106,10 +106,11 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     send(type: document ? "doc.import" : "tools.import", payload: payload)
   }
 
-  func importDocument(_ document: OpenedDocument, display: String? = nil) {
+  @discardableResult
+  func importDocument(_ document: OpenedDocument, display: String? = nil) -> Bool {
     guard MemoryBudget.allows(bytes: document.text.utf8.count) else {
       onToast?(Strings.insufficientMemory)
-      return
+      return false
     }
     var payload: [String: BridgeJSON] = [
       "text": .string(document.text), "fileName": .string(document.fileName),
@@ -118,10 +119,11 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     if let mode = document.mode { payload["docMode"] = .string(mode.rawValue) }
     if let display { payload["display"] = .string(display) }
     send(type: "doc.import", payload: payload)
+    return true
   }
 
   @discardableResult
-  func importDocumentDraft(_ draft: DocumentDraft) -> Bool {
+  func importDocumentDraft(_ draft: DocumentDraft, display: String? = nil) -> Bool {
     guard MemoryBudget.allows(bytes: draft.text.utf8.count) else {
       onToast?(Strings.insufficientMemory)
       return false
@@ -131,7 +133,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       "fileName": draft.fileName.map(BridgeJSON.string) ?? .null,
       "documentId": .string(draft.id),
       "savedText": .string(draft.savedText),
-      "display": .string(draft.display),
+      "display": .string(display ?? draft.display),
       "modeLocked": .bool(draft.modeLocked),
       "mode": .string("replace"),
     ]
@@ -177,7 +179,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     ) as? [String: Any]
   }
 
-  func resetDocument() { send(type: "doc.reset", payload: [:]) }
+  func resetDocument(display: String) {
+    send(type: "doc.reset", payload: ["display": .string(display)])
+  }
 
   func renameDocument(_ name: String, id: String?) async {
     _ = try? await webView.callAsyncJavaScript(

@@ -1197,7 +1197,8 @@ import Testing
   #expect(!controller.model.documentSplit)
 }
 
-@MainActor @Test func removingCurrentPreviewResetsEditorAndWindowMode() async throws {
+@MainActor @Test(arguments: ["preview", "split"])
+func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: String) async throws {
   _ = NSApplication.shared
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1214,7 +1215,10 @@ import Testing
   defer { controller.dismiss() }
 
   let url = root.appending(path: "note.md")
+  let next = root.appending(path: "next.md")
   try Data("# original".utf8).write(to: url)
+  try Data("# next".utf8).write(to: next)
+  controller.documents.adopt(try await controller.documents.read(next).get())
   for _ in 0..<200 {
     if await controller.webHost.documentSnapshot() != nil { break }
     try await Task.sleep(for: .milliseconds(25))
@@ -1225,16 +1229,49 @@ import Testing
     try await Task.sleep(for: .milliseconds(25))
   }
   #expect(await controller.webHost.documentText() == "# original")
-  #expect(controller.panel.styleMask.contains(.resizable))
+  controller.webHost.setDocumentDisplay(display)
+  for _ in 0..<100 {
+    if controller.model.documentDisplay == display { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  try #require(controller.model.documentDisplay == display)
 
   let entry = try #require(controller.documents.sidebarEntries(dirty: false).first)
   controller.model.onDocumentSidebarAction?(entry, .remove)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "# next" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  try #require(await controller.webHost.documentText() == "# next")
+  #expect(controller.documents.url == next)
+  #expect(controller.model.documentDisplay == display)
+  #expect(controller.panel.styleMask.contains(.resizable) == (display == "preview"))
+  let nextMode = try await controller.webHost.webView.evaluateJavaScript(
+    """
+    (() => {
+      const doc = document.querySelector('#doc');
+      if (doc.querySelector('.preview').hidden) return 'source';
+      return doc.querySelector('.source').hidden ? 'preview' : 'split';
+    })()
+    """
+  )
+  #expect(nextMode as? String == display)
+  #expect(FileManager.default.fileExists(atPath: url.path))
+
+  let nextEntry = try #require(controller.documents.sidebarEntries(dirty: false).first)
+  controller.model.onDocumentSidebarAction?(nextEntry, .remove)
   for _ in 0..<200 {
     if await controller.webHost.documentText() == "" { break }
     try await Task.sleep(for: .milliseconds(25))
   }
   #expect(await controller.webHost.documentText() == "")
-  #expect(controller.model.documentDisplay == "split")
-  #expect(!controller.panel.styleMask.contains(.resizable))
-  #expect(FileManager.default.fileExists(atPath: url.path))
+  #expect(controller.model.documentDisplay == "preview")
+  #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(controller.documents.url == nil)
+  #expect(controller.documents.sidebarEntries(dirty: false).isEmpty)
+  #expect(FileManager.default.fileExists(atPath: next.path))
+  let emptyPreview = try await controller.webHost.webView.evaluateJavaScript(
+    "document.querySelector('#doc .source').hidden && !document.querySelector('#doc .preview').hidden"
+  )
+  #expect(emptyPreview as? Bool == true)
 }
