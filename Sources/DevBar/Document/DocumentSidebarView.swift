@@ -1,3 +1,4 @@
+import AppKit
 import DevBarCore
 import SwiftUI
 
@@ -121,16 +122,17 @@ private struct DocumentSidebarRow: View {
         TextField(Strings.documentRename, text: $name)
           .textFieldStyle(.plain)
           .font(.system(size: 13))
+          .background {
+            DocumentRenameFocusBoundary(onExit: finishRename)
+              .allowsHitTesting(false)
+          }
           .focused($nameFocused)
           .onAppear { nameFocused = true }
           .onChange(of: nameFocused) { _, focused in
-            if !focused { editing = false }
+            if !focused { finishRename() }
           }
-          .onExitCommand { editing = false }
-          .onSubmit {
-            editing = false
-            onAction(.rename(name))
-          }
+          .onExitCommand(perform: cancelRename)
+          .onSubmit(finishRename)
       } else {
         titleLabel
       }
@@ -178,5 +180,71 @@ private struct DocumentSidebarRow: View {
   private func rename() {
     name = entry.title
     editing = true
+  }
+
+  private func cancelRename() {
+    editing = false
+    nameFocused = false
+  }
+
+  private func finishRename() {
+    guard editing else { return }
+    let proposed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    cancelRename()
+    if !proposed.isEmpty, proposed != entry.title { onAction(.rename(proposed)) }
+  }
+}
+
+/// Blank areas don't take keyboard focus, so an outside click must end editing explicitly.
+private struct DocumentRenameFocusBoundary: NSViewRepresentable {
+  let onExit: () -> Void
+
+  func makeNSView(context: Context) -> BoundaryView {
+    let view = BoundaryView()
+    view.onExit = onExit
+    return view
+  }
+
+  func updateNSView(_ view: BoundaryView, context: Context) {
+    view.onExit = onExit
+  }
+
+  static func dismantleNSView(_ view: BoundaryView, coordinator: ()) {
+    view.stopObserving()
+  }
+
+  final class BoundaryView: NSView {
+    var onExit: (() -> Void)?
+    private var clickMonitor: Any?
+    private var focusObserver: NSObjectProtocol?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      stopObserving()
+      guard let window else { return }
+      clickMonitor = NSEvent.addLocalMonitorForEvents(
+        matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+      ) { [weak self] event in
+        if let self,
+          event.window !== self.window
+            || !self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+        {
+          self.onExit?()
+        }
+        return event
+      }
+      focusObserver = NotificationCenter.default.addObserver(
+        forName: NSWindow.didResignKeyNotification, object: window, queue: nil
+      ) { [weak self] _ in
+        MainActor.assumeIsolated { self?.onExit?() }
+      }
+    }
+
+    func stopObserving() {
+      if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+      clickMonitor = nil
+      if let focusObserver { NotificationCenter.default.removeObserver(focusObserver) }
+      focusObserver = nil
+    }
   }
 }
