@@ -804,15 +804,17 @@ final class PanelController {
     case .saveAs:
       if entry.selected {
         webHost.saveCurrentDocument(needsLocation: true)
-      } else if let id = entry.draftID, let draft = documents.draft(id: id),
-        let references = await webHost.documentAssets(in: draft.text)
-      {
+      } else if let id = entry.draftID, let draft = documents.draft(id: id) {
+        guard let references = await webHost.documentAssets(in: draft.text) else {
+          webHost.showDocumentSaveFailure()
+          return
+        }
         let outcome = await documents.save(
           draft.text, saveAs: true, references: references, draft: draft)
         if case .saved(let saved) = outcome {
           capture.showSavedNotice(Strings.captureSaved, path: saved.url)
         } else if outcome != .canceled {
-          model.toast = Strings.documentActionFailed
+          webHost.showDocumentSaveFailure()
         }
       }
     case .remove:
@@ -853,7 +855,7 @@ final class PanelController {
         } else if let id = entry.draftID, let draft = documents.draft(id: id) {
           let references = draft.url == nil ? await webHost.documentAssets(in: draft.text) : []
           guard let references else {
-            model.toast = Strings.documentActionFailed
+            webHost.showDocumentSaveFailure()
             return
           }
           outcome = await documents.save(
@@ -862,7 +864,7 @@ final class PanelController {
           outcome = .failed
         }
         guard case .saved(let saved) = outcome else {
-          if outcome != .canceled { model.toast = Strings.documentActionFailed }
+          if outcome != .canceled { webHost.showDocumentSaveFailure() }
           return
         }
         if let activeText, await webHost.documentText() != activeText {
@@ -1063,7 +1065,10 @@ final class PanelController {
         let currentText = await webHost.documentText() ?? saved.text
         guard currentText == saved.text else { return false }
         return generation == openGeneration
-      case .canceled, .failed:
+      case .canceled:
+        return false
+      case .failed:
+        webHost.showDocumentSaveFailure()
         return false
       case .externalChanged:
         showDocumentAlert(

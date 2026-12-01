@@ -91,6 +91,10 @@ const bridge = {
         await transitions.catch(() => {});
         if (current === "doc") await doc.save(payload.needsLocation === true);
         break;
+      case "doc.saveFailed":
+        await transitions.catch(() => {});
+        if (current === "doc") doc.showSaveFailure();
+        break;
       case "json.clear":
         await transitions.catch(() => {});
         if (current === "json") json.clear();

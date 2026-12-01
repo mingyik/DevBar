@@ -581,6 +581,9 @@ button:disabled {
   display: flex;
   z-index: 3;
 }
+#doc .page-info {
+  z-index: 3;
+}
 
 /* Pane bounds follow the native viewport directly, without a second geometry animation. */
 html,

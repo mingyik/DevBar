@@ -377,6 +377,9 @@ export class DocPage {
       this.shell.updateInfo();
     }, 2600);
   }
+  showSaveFailure() {
+    this.showMessage(strings.saveFailedDocument);
+  }
   private async pasteImage(file: File) {
     if (file.size > 8 * 1024 * 1024) {
       this.showMessage(strings.imageImportFailed);
@@ -446,6 +449,7 @@ export class DocPage {
     if (this.saveInProgress || !canSave) return;
     this.saveInProgress = true;
     this.updateControls();
+    let message: string | undefined;
     try {
       const reply = await post("doc.save", {
         text: snapshot,
@@ -464,17 +468,18 @@ export class DocPage {
         );
         this.shell.updateInfo();
       } else if (reply.status === "externalChanged") {
-        this.showMessage(strings.saveExternalChanged);
+        message = strings.saveExternalChanged;
       } else if (reply.status === "missing") {
-        this.showMessage(strings.saveMissing);
+        message = strings.saveMissing;
       } else if (reply.status === "failed") {
-        this.showMessage(strings.saveFailedDocument);
+        message = strings.saveFailedDocument;
       }
     } catch {
-      this.showMessage(strings.saveFailedDocument);
+      message = strings.saveFailedDocument;
     } finally {
       this.saveInProgress = false;
       this.updateControls();
+      if (message) this.showMessage(message);
     }
   }
   clear() {

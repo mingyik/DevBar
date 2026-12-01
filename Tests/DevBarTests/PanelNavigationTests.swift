@@ -1102,14 +1102,24 @@ import Testing
   #expect(controller.panel.performKeyEquivalent(with: commandS))
 
   // Wait for the rejected save round-trip to show the failure notice in Web.
+  var failureVisible = false
   for _ in 0..<100 {
     if (try? await controller.webHost.webView.evaluateJavaScript(
-      "document.querySelector('#doc .page-info')?.hidden === false"
+      """
+      (() => {
+        const info = document.querySelector('#doc .page-info');
+        if (!info || info.hidden || info.textContent !== '保存失败，内容已保留') return false;
+        const rect = info.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === info;
+      })()
+      """
     )) as? Bool == true {
+      failureVisible = true
       break
     }
     try await Task.sleep(for: .milliseconds(25))
   }
+  #expect(failureVisible)
   #expect(try String(contentsOf: fileB, encoding: .utf8) == originalB)
 
   // Once Web loads file B and edits it, ⌘S saves normally to file B.

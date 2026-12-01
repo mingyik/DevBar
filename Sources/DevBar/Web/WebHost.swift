@@ -148,6 +148,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     send(type: "doc.triggerSave", payload: ["needsLocation": .bool(needsLocation)])
   }
 
+  func showDocumentSaveFailure() { send(type: "doc.saveFailed", payload: [:]) }
+
   func clearDocument() { send(type: "doc.clear", payload: [:]) }
 
   func exportDocumentImage() { send(type: "doc.exportImage", payload: [:]) }
