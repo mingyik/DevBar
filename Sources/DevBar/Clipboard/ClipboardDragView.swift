@@ -554,7 +554,8 @@ struct ClipboardDragView: NSViewRepresentable {
     let image = NSImage(size: floatingFrame.size)
     image.lockFocus()
     let bounds = floatingBounds
-    let path = NSBezierPath(
+    let strokeWidth: CGFloat = 0.5
+    var path = NSBezierPath(
       roundedRect: bounds, xRadius: floatingCornerRadius, yRadius: floatingCornerRadius)
     if scheme == .dark {
       NSGraphicsContext.saveGraphicsState()
@@ -564,16 +565,28 @@ struct ClipboardDragView: NSViewRepresentable {
       outside.addClip()
 
       let white = NSColor(DesignTokens.textPrimary(scheme))
+      // Only the shadow should reach the clip. Filling the path there leaks white at curved edges.
+      let displacement = image.size.width
       let shadow = NSShadow()
-      shadow.shadowOffset = .zero
+      shadow.shadowOffset = NSSize(width: -displacement, height: 0)
       shadow.shadowBlurRadius = 6
       shadow.shadowColor = white.withAlphaComponent(0.30)
       shadow.set()
       white.setFill()
-      path.fill()
+      NSBezierPath(
+        roundedRect: bounds.offsetBy(dx: displacement, dy: 0),
+        xRadius: floatingCornerRadius, yRadius: floatingCornerRadius
+      ).fill()
       NSGraphicsContext.restoreGraphicsState()
+
+      // Keep the stroke inside the rim so it does not stack on the halo at the corners.
+      let inset = strokeWidth / 2
+      let innerRadius = floatingCornerRadius - inset
+      path = NSBezierPath(
+        roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: innerRadius,
+        yRadius: innerRadius)
     }
-    path.lineWidth = 0.5
+    path.lineWidth = strokeWidth
     NSColor(DesignTokens.lineBorder(scheme)).setStroke()
     path.stroke()
 

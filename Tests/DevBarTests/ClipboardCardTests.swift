@@ -207,6 +207,18 @@ struct ClipboardCardTests {
       #expect(darkPixel.alphaComponent > 0.02)
       #expect(lightPixel.alphaComponent == 0)
     }
+    func peakAlpha(x: Range<Int>, y: Range<Int>) -> CGFloat {
+      x.flatMap { u in
+        y.compactMap { dark.colorAt(x: u * dx, y: $0 * dy)?.alphaComponent }
+      }.max() ?? 0
+    }
+
+    let straightEdge = peakAlpha(x: 149..<151, y: 27..<33)
+    for x in [9..<23, 277..<291] {
+      for y in [29..<43, 101..<115] {
+        #expect(peakAlpha(x: x, y: y) <= straightEdge + 0.06)
+      }
+    }
     let interior = try #require(dark.colorAt(x: 12 * dx, y: 72 * dy))
     #expect(interior.alphaComponent == 0)
   }
