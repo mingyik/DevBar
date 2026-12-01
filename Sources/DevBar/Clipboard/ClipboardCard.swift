@@ -123,7 +123,7 @@ import SwiftUI
       dismiss()
       return
     }
-    panel.alphaValue = 1
+    restoreOpacity()
     if first {
       panel.orderFrontRegardless()
       trackLocation(target: target)
@@ -243,7 +243,7 @@ import SwiftUI
         center: NSPoint(x: oldFrame.midX, y: oldFrame.midY), size: oldFrame.size, visible: visible)
       panel.setFrameOrigin(frame.origin)
     }
-    panel.alphaValue = 1
+    restoreOpacity()
     panel.orderFrontRegardless()
     dismissal = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(2300))
@@ -321,6 +321,14 @@ import SwiftUI
     let y = min(max(center.y - size.height / 2, visible.minY), visible.maxY - size.height)
     return NSRect(x: x, y: y, width: size.width, height: size.height)
   }
+  private func restoreOpacity() {
+    // Replace any in-flight AppKit fade on the same animator before showing the new content.
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      panel.animator().alphaValue = 1
+    }
+  }
+
   private func flashBoundary() {
     boundaryFeedback = Task { [weak self] in
       guard !Task.isCancelled, let self else { return }

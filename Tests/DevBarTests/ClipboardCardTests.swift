@@ -94,6 +94,35 @@ struct ClipboardCardTests {
     card.dismiss()
   }
 
+  @Test(arguments: [false, true])
+  @MainActor func clipboardCardInterruptsFadeWhenUpdatingContent(showNotice: Bool) async throws {
+    _ = NSApplication.shared
+    let card = ClipboardCard(theme: ThemeManager())
+    defer { card.dismiss() }
+    card.show(
+      index: 0, count: 2, title: "第一条", subtitle: "", thumbnail: nil, swatch: nil,
+      fileCount: 0, boundary: false)
+
+    let deadline = ContinuousClock.now + .seconds(3)
+    while card.panel.alphaValue == 1 && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(card.panel.isVisible)
+    try #require(card.panel.alphaValue < 1)
+
+    if showNotice {
+      card.showAuthorizationNotice(title: "已复制", subtitle: "可按 ⌘V 粘贴")
+    } else {
+      card.show(
+        index: 1, count: 2, title: "第二条", subtitle: "", thumbnail: nil, swatch: nil,
+        fileCount: 0, boundary: false)
+    }
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(card.panel.isVisible)
+    #expect(card.panel.alphaValue == 1)
+    #expect(card.temporaryKeys.isRegistered == !showNotice)
+  }
+
   @Test @MainActor func clipboardCardKeepsItsFrameAndGlassAcrossContentChanges() throws {
     _ = NSApplication.shared
     let card = ClipboardCard(theme: ThemeManager())
