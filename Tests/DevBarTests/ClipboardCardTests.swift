@@ -470,4 +470,44 @@ struct ClipboardCardTests {
     #expect(controller.displayedCardItem == nil)
     #expect(controller.directPasteItem(board: board) == nil)
   }
+
+  @Test @MainActor func cycleShortcutDoesNotShowFloatingCardWhileMainPanelIsVisible() async throws {
+    _ = NSApplication.shared
+    let suite = "devbar.cycle-shortcut.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let controller = PanelController(
+      theme: ThemeManager(defaults: defaults),
+      defaults: defaults,
+      clipboardDirectory: dir,
+      startClipboardMonitoring: false)
+    let first = [
+      ClipboardPayload(
+        type: NSPasteboard.PasteboardType.string.rawValue, data: Data("first".utf8))
+    ]
+    let second = [
+      ClipboardPayload(
+        type: NSPasteboard.PasteboardType.string.rawValue, data: Data("second".utf8))
+    ]
+    await controller.clipboard.record(ClipboardCapture(payloads: first)!, source: nil)
+    await controller.clipboard.record(ClipboardCapture(payloads: second)!, source: nil)
+    await controller.clipboard.restoreVisualCaches()
+    let board = NSPasteboard.withUniqueName()
+    controller.show(anchor: nil, activateApplication: false)
+    defer {
+      controller.clipboard.card.dismiss()
+      controller.dismiss()
+    }
+
+    #expect(controller.panel.isVisible)
+    ShortcutActions.handleCycleOlder(panel: controller, board: board)
+    #expect(!controller.clipboard.card.panel.isVisible)
+
+    controller.dismiss()
+    #expect(!controller.panel.isVisible)
+    ShortcutActions.handleCycleOlder(panel: controller, board: board)
+    #expect(controller.clipboard.card.panel.isVisible)
+  }
 }

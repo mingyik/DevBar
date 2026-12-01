@@ -295,6 +295,7 @@ final class PanelController {
     if let anchor {
       lastAnchor = anchor
     }
+    clipboard.card.dismiss()
     webHost.setPanelVisible(true)
     updateMaterial()
     reposition()

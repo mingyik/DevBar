@@ -69,7 +69,7 @@ enum ShortcutActions {
     KeyboardShortcuts.onKeyDown(for: .cycleOlder) {
       Task { @MainActor in
         log("cycleOlder")
-        panel.clipboard.cycle(older: true)
+        handleCycleOlder(panel: panel)
       }
     }
     KeyboardShortcuts.onKeyUp(for: .captureRegion) {
@@ -84,6 +84,11 @@ enum ShortcutActions {
         panel.capture.start(scrolling: true)
       }
     }
+  }
+
+  static func handleCycleOlder(panel: PanelController, board: NSPasteboard = .general) {
+    guard !panel.panel.isVisible else { return }
+    panel.clipboard.cycle(older: true, board: board)
   }
 
   private static func log(_ name: String) {
