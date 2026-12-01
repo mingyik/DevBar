@@ -236,20 +236,13 @@ final class PanelController {
   }
 
   private func updatePanelResizability(visibleFrame: CGRect, sidebar: CGFloat) {
-    let wasResizable = panel.styleMask.contains(.resizable)
+    // Keep AppKit edge resizing disabled. The preview has a single custom corner.
+    panel.allowsCornerResize = allowsPreviewResize
     if allowsPreviewResize {
-      if !wasResizable {
-        panel.styleMask.insert(.resizable)
-      }
       panel.maxSize = visibleFrame.size
       panel.minSize = CGSize(
         width: min(floor(visibleFrame.width), ceil(Self.documentPreviewMinimum.width + sidebar)),
         height: min(visibleFrame.height, Self.documentPreviewMinimum.height))
-    } else if wasResizable {
-      panel.styleMask.remove(.resizable)
-    }
-    if wasResizable != allowsPreviewResize {
-      (panel.contentView as? PanelContentView)?.updateResizeCursors()
     }
   }
 

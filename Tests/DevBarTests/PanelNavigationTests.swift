@@ -854,25 +854,27 @@ import Testing
   #expect(firstDisplay == true)
   #expect(controller.model.documentDisplay == "preview")
   #expect(!controller.model.documentSplit)
-  #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(!controller.panel.styleMask.contains(.resizable))
+  #expect(controller.panel.allowsCornerResize)
   let chrome = try #require(controller.panel.contentView as? PanelContentView)
   let bounds = chrome.bounds
-  func resizePosition(x: CGFloat, y: CGFloat) -> NSCursor.FrameResizePosition? {
-    chrome.resizeCursorRegions.first { $0.rect.contains(CGPoint(x: x, y: y)) }?.position
-  }
-  #expect(resizePosition(x: bounds.minX + 1, y: bounds.midY) == .left)
-  #expect(resizePosition(x: bounds.midX, y: bounds.maxY - 1) == .top)
-  #expect(resizePosition(x: bounds.maxX - 1, y: bounds.minY + 1) == .bottomRight)
-  #expect(resizePosition(x: bounds.maxX - 5, y: bounds.minY + 12) == .bottomRight)
-  #expect(resizePosition(x: bounds.maxX - 17, y: bounds.minY + 17) == .bottomRight)
-  #expect(resizePosition(x: bounds.maxX - 22, y: bounds.minY + 24) == nil)
+  let resizeCorner = try #require(chrome.resizeCornerRect)
+  #expect(resizeCorner.contains(CGPoint(x: bounds.maxX - 17, y: bounds.minY + 17)))
+  let outsideCorner = [
+    CGPoint(x: bounds.minX + 1, y: bounds.midY),
+    CGPoint(x: bounds.maxX - 1, y: bounds.midY),
+    CGPoint(x: bounds.midX, y: bounds.maxY - 1),
+    CGPoint(x: bounds.midX, y: bounds.minY + 1),
+    CGPoint(x: bounds.minX + 1, y: bounds.minY + 1),
+    CGPoint(x: bounds.minX + 1, y: bounds.maxY - 1),
+    CGPoint(x: bounds.maxX - 1, y: bounds.maxY - 1),
+  ]
+  #expect(outsideCorner.allSatisfy { !resizeCorner.contains($0) })
   let cornerView = try #require(
     chrome.hitTest(CGPoint(x: bounds.maxX - 17, y: bounds.minY + 17)))
   #expect(cornerView.superview === chrome)
   #expect(cornerView.frame.size == CGSize(width: 22, height: 22))
   #expect(chrome.hitTest(CGPoint(x: bounds.maxX - 22, y: bounds.minY + 24)) !== cornerView)
-  #expect(resizePosition(x: bounds.minX + 7, y: bounds.midY) == .left)
-  #expect(resizePosition(x: bounds.midX, y: bounds.midY) == nil)
 
   let defaultPreviewSize = controller.panel.frame.size
   var resized = controller.panel.frame
@@ -913,7 +915,8 @@ import Testing
   }
   #expect(controller.model.documentDisplay == "split")
   #expect(!controller.panel.styleMask.contains(.resizable))
-  #expect(chrome.resizeCursorRegions.isEmpty)
+  #expect(!controller.panel.allowsCornerResize)
+  #expect(chrome.resizeCornerRect == nil)
   #expect(cornerView.isHidden)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
 
@@ -927,7 +930,7 @@ import Testing
     if controller.model.documentDisplay == "preview" { break }
     try await Task.sleep(for: .milliseconds(20))
   }
-  #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(controller.panel.allowsCornerResize)
   #expect(controller.panel.maxSize == visible.size)
   #expect(abs(controller.panel.frame.width - defaultPreviewSize.width) < 2)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
@@ -950,9 +953,9 @@ import Testing
     panel.sendEvent(event)
   }
   let beforeDrag = panel.frame
-  let edge = CGPoint(x: beforeDrag.maxX - 7, y: beforeDrag.midY)
-  let wider = CGPoint(x: edge.x + 35, y: edge.y)
-  try sendMouse(.leftMouseDown, at: edge)
+  let grip = CGPoint(x: beforeDrag.maxX - 17, y: beforeDrag.minY + 17)
+  let wider = CGPoint(x: grip.x + 35, y: grip.y)
+  try sendMouse(.leftMouseDown, at: grip)
   try sendMouse(.leftMouseDragged, at: wider)
   try sendMouse(.leftMouseUp, at: wider)
   #expect(panel.frame.origin == beforeDrag.origin)
@@ -1255,7 +1258,7 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   try #require(await controller.webHost.documentText() == "# next")
   #expect(controller.documents.url == next)
   #expect(controller.model.documentDisplay == display)
-  #expect(controller.panel.styleMask.contains(.resizable) == (display == "preview"))
+  #expect(controller.panel.allowsCornerResize == (display == "preview"))
   let nextMode = try await controller.webHost.webView.evaluateJavaScript(
     """
     (() => {
@@ -1283,7 +1286,7 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   }
   #expect(await controller.webHost.documentText() == "")
   #expect(controller.model.documentDisplay == "preview")
-  #expect(controller.panel.styleMask.contains(.resizable))
+  #expect(controller.panel.allowsCornerResize)
   #expect(controller.documents.url == nil)
   #expect(controller.documents.sidebarEntries(dirty: false).isEmpty)
   #expect(FileManager.default.fileExists(atPath: next.path))

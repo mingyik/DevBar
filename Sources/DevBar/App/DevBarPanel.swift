@@ -1,37 +1,26 @@
 import AppKit
 
 private struct PanelResizeDrag {
-  let position: NSCursor.FrameResizePosition
   let startFrame: CGRect
   let startPointer: CGPoint
 
   func frame(at pointer: CGPoint, minimum: CGSize, maximum: CGSize) -> CGRect {
     let dx = pointer.x - startPointer.x
     let dy = pointer.y - startPointer.y
-    var frame = startFrame
-    switch position {
-    case .left, .topLeft, .bottomLeft:
-      frame.size.width = min(maximum.width, max(minimum.width, startFrame.width - dx))
-      frame.origin.x = startFrame.maxX - frame.width
-    case .right, .topRight, .bottomRight:
-      frame.size.width = min(maximum.width, max(minimum.width, startFrame.width + dx))
-    default: break
-    }
-    switch position {
-    case .bottom, .bottomLeft, .bottomRight:
-      frame.size.height = min(maximum.height, max(minimum.height, startFrame.height - dy))
-      frame.origin.y = startFrame.maxY - frame.height
-    case .top, .topLeft, .topRight:
-      frame.size.height = min(maximum.height, max(minimum.height, startFrame.height + dy))
-    default: break
-    }
-    return frame
+    let width = min(maximum.width, max(minimum.width, startFrame.width + dx))
+    let height = min(maximum.height, max(minimum.height, startFrame.height - dy))
+    return CGRect(x: startFrame.minX, y: startFrame.maxY - height, width: width, height: height)
   }
 }
 
 @MainActor
 final class DevBarPanel: NSPanel {
   private var resizeDrag: PanelResizeDrag?
+  var allowsCornerResize = false {
+    didSet {
+      (contentView as? PanelContentView)?.setResizeCornerEnabled(allowsCornerResize)
+    }
+  }
   var onDocumentMode: (() -> Bool)?
   var onDocumentSave: (() -> Bool)?
   var globalCycleOwnsShiftD: (() -> Bool)?
@@ -80,17 +69,18 @@ final class DevBarPanel: NSPanel {
     switch event.type {
     case .leftMouseDown:
       resizeDrag = nil
-      guard let content = contentView as? PanelContentView else { return false }
-      let point = content.convert(event.locationInWindow, from: nil)
-      guard let region = content.resizeCursorRegions.first(where: { $0.rect.contains(point) })
+      guard let content = contentView as? PanelContentView,
+        let resizeCorner = content.resizeCornerRect
       else { return false }
+      let point = content.convert(event.locationInWindow, from: nil)
+      guard resizeCorner.contains(point) else { return false }
       resizeDrag = PanelResizeDrag(
-        position: region.position, startFrame: frame,
+        startFrame: frame,
         startPointer: convertPoint(toScreen: event.locationInWindow))
       return true
     case .leftMouseDragged:
       guard let drag = resizeDrag else { return false }
-      if styleMask.contains(.resizable) {
+      if allowsCornerResize {
         let pointer = convertPoint(toScreen: event.locationInWindow)
         let resized = drag.frame(at: pointer, minimum: minSize, maximum: maxSize)
         if resized != frame { setFrame(resized, display: true) }
@@ -159,7 +149,7 @@ final class DevBarPanel: NSPanel {
   }
 }
 
-/// Shares the resize hit regions between cursor updates and mouse events.
+/// Hosts the single resize corner and shares its frame with mouse hit testing.
 @MainActor
 final class PanelContentView: NSView {
   private let bottomRightResizeCorner = PanelResizeCornerView()
@@ -171,54 +161,15 @@ final class PanelContentView: NSView {
       x: bounds.maxX - size, y: bounds.minY, width: size, height: size)
     bottomRightResizeCorner.autoresizingMask = [.minXMargin, .maxYMargin]
     addSubview(bottomRightResizeCorner, positioned: .above, relativeTo: nil)
-    updateResizeCursors()
+    setResizeCornerEnabled(false)
   }
 
-  func updateResizeCursors() {
-    bottomRightResizeCorner.isHidden = window?.styleMask.contains(.resizable) != true
-    window?.invalidateCursorRects(for: self)
+  func setResizeCornerEnabled(_ enabled: Bool) {
+    bottomRightResizeCorner.isHidden = !enabled
   }
 
-  var resizeCursorRegions: [(rect: CGRect, position: NSCursor.FrameResizePosition)] {
-    guard window?.styleMask.contains(.resizable) == true else { return [] }
-    let corner = min(DesignTokens.radiusLarge, bounds.width / 2, bounds.height / 2)
-    let edge = min(8, corner)
-    guard edge > 0 else { return [] }
-    let inner = bounds.insetBy(dx: corner, dy: corner)
-    let right = bounds.maxX - edge
-    let top = bounds.maxY - edge
-    let lowerRight = bottomRightResizeCorner.frame
-    // Extend the diagonal regions along the adjacent edges while keeping
-    // the interior of the corner available to the toolbar.
-    return [
-      (CGRect(x: bounds.minX, y: inner.minY, width: edge, height: inner.height), .left),
-      (
-        CGRect(x: right, y: lowerRight.maxY, width: edge, height: inner.maxY - lowerRight.maxY),
-        .right
-      ),
-      (
-        CGRect(x: inner.minX, y: bounds.minY, width: lowerRight.minX - inner.minX, height: edge),
-        .bottom
-      ),
-      (CGRect(x: inner.minX, y: top, width: inner.width, height: edge), .top),
-      (CGRect(x: bounds.minX, y: bounds.minY, width: corner, height: edge), .bottomLeft),
-      (lowerRight, .bottomRight),
-      (CGRect(x: bounds.minX, y: top, width: corner, height: edge), .topLeft),
-      (CGRect(x: inner.maxX, y: top, width: corner, height: edge), .topRight),
-      (
-        CGRect(x: bounds.minX, y: bounds.minY + edge, width: edge, height: corner - edge),
-        .bottomLeft
-      ),
-      (CGRect(x: bounds.minX, y: inner.maxY, width: edge, height: corner - edge), .topLeft),
-      (CGRect(x: right, y: inner.maxY, width: edge, height: corner - edge), .topRight),
-    ]
-  }
-
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    for (rect, position) in resizeCursorRegions where position != .bottomRight {
-      addCursorRect(rect, cursor: .frameResize(position: position, directions: .all))
-    }
+  var resizeCornerRect: CGRect? {
+    bottomRightResizeCorner.isHidden ? nil : bottomRightResizeCorner.frame
   }
 }
 
