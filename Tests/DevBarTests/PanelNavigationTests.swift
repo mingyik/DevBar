@@ -1393,8 +1393,37 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   #expect(controller.model.pendingDocumentSelectionID == nil)
   #expect(controller.documents.url == file)
 
+  func previewVisibility() async -> String? {
+    (try? await controller.webHost.webView.evaluateJavaScript(
+      "getComputedStyle(document.querySelector('#doc .preview')).visibility"
+    )) as? String
+  }
+
+  for _ in 0..<100 {
+    if await previewVisibility() == "visible" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(await previewVisibility() == "visible")
+  let heading = try await controller.webHost.webView.evaluateJavaScript(
+    "document.querySelector('#doc .preview h1')?.textContent"
+  )
+  #expect(heading as? String == "Loaded")
+
+  controller.webHost.setDocumentPreviewPending(true)
+  for _ in 0..<100 {
+    if await previewVisibility() == "hidden" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(await previewVisibility() == "hidden")
+
   let missing = root.appending(path: "missing.md")
   await controller.openDocument(missing, previewMarkdown: true)
+  for _ in 0..<100 {
+    if await previewVisibility() == "visible" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
   #expect(!controller.model.documentLoading)
   #expect(controller.model.pendingDocumentSelectionID == nil)
+  #expect(await previewVisibility() == "visible")
+  #expect(controller.documents.url == file)
 }

@@ -22,7 +22,6 @@ struct PanelView: View {
   @State private var screenCaptureAllowed = CGPreflightScreenCaptureAccess()
   @State private var titleShortcut: String?
   @State private var cycleShortcut: String?
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     let scheme = theme.effective
@@ -93,20 +92,8 @@ struct PanelView: View {
         titleRow(scheme)
           .frame(height: 32)
           .padding(.bottom, 8)
-          .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.documentLoading)
-        ZStack {
-          content(scheme)
-          if model.page == .doc && model.documentLoading {
-            DocumentLoadingVeil(scheme: scheme, reduceTransparency: theme.reduceTransparency)
-              .allowsHitTesting(false)
-              .transition(.opacity)
-          }
-        }
-        .animation(
-          reduceMotion ? nil : .easeOut(duration: model.documentLoading ? 0.12 : 0.22),
-          value: model.documentLoading
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        content(scheme)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .padding(.horizontal, 10)
@@ -176,13 +163,6 @@ struct PanelView: View {
         .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
         .padding(.leading, model.page == .doc ? -4 : -6)
         .help(Strings.switchNextPage(cycleShortcut))
-      }
-      if model.page == .doc && model.documentLoading {
-        ProgressView()
-          .controlSize(.small)
-          .scaleEffect(0.75)
-          .frame(width: 14, height: 14)
-          .transition(.opacity)
       }
       Spacer(minLength: 8)
       if model.page == .clipboard {
@@ -682,24 +662,6 @@ private struct WebViewBox: NSViewRepresentable {
     view.autoresizingMask = [.width, .height]
     view.frame = container.bounds
     container.addSubview(view)
-  }
-}
-
-private struct DocumentLoadingVeil: View {
-  let scheme: ColorScheme
-  let reduceTransparency: Bool
-
-  var body: some View {
-    Group {
-      if reduceTransparency {
-        DesignTokens.panelBase(scheme).opacity(0.42)
-      } else {
-        Rectangle()
-          .fill(.ultraThinMaterial)
-          .opacity(0.68)
-      }
-    }
-    .clipShape(RoundedRectangle(cornerRadius: DesignTokens.radiusMedium, style: .continuous))
   }
 }
 

@@ -597,6 +597,10 @@ body {
 #doc .preview {
   z-index: 2;
 }
+#doc .preview.document-preview-pending,
+#doc .preview.document-preview-rendering {
+  visibility: hidden;
+}
 
 #doc .doc-export-menu {
   position: fixed;

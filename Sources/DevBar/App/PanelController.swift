@@ -136,10 +136,10 @@ final class PanelController {
       self?.model.documentDirty = dirty
     }
     webHost.onDocumentLoaded = { [weak self] documentID in
-      guard let self else { return }
-      if self.loadingDocumentID == nil || self.loadingDocumentID == documentID {
-        self.finishDocumentLoading()
+      guard let self, let expectedID = self.loadingDocumentID, expectedID == documentID else {
+        return
       }
+      self.finishDocumentLoading()
     }
     webHost.autoImport = model.autoImport
     webHost.documentImageBase = { [weak self] id in
@@ -948,7 +948,12 @@ final class PanelController {
     documentLoadingTimeoutTask?.cancel()
     model.pendingDocumentSelectionID = selectionID
     model.documentLoading = true
+    webHost.setDocumentPreviewPending(true)
     loadingDocumentID = nil
+  }
+
+  private func expectDocumentRender(id: String) {
+    loadingDocumentID = id
     let generation = openGeneration
     documentLoadingTimeoutTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(2))
@@ -967,7 +972,10 @@ final class PanelController {
     documentLoadingTimeoutTask = nil
     loadingDocumentID = nil
     model.pendingDocumentSelectionID = nil
-    model.documentLoading = false
+    if model.documentLoading {
+      model.documentLoading = false
+      webHost.setDocumentPreviewPending(false)
+    }
   }
 
   func importDroppedDocumentImage(_ url: URL) async -> Bool {
@@ -1074,7 +1082,7 @@ final class PanelController {
         return
       }
       documents.adopt(opened)
-      loadingDocumentID = opened.id
+      expectDocumentRender(id: opened.id)
       model.pendingDocumentSelectionID = nil
       model.toast = ""
       model.page = .doc
@@ -1121,7 +1129,7 @@ final class PanelController {
       return
     }
 
-    loadingDocumentID = draft.id
+    expectDocumentRender(id: draft.id)
     model.pendingDocumentSelectionID = nil
     model.page = .doc
     model.toast = ""

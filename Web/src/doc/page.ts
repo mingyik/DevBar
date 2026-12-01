@@ -21,7 +21,11 @@ import type { PageState } from "../editor/page-shell";
 import { post } from "../bridge/client";
 import { strings } from "../strings";
 import { exportPreview, type PreviewExportFormat } from "../preview/export";
-import { releaseDocumentPreview, renderDocument } from "./document";
+import {
+  clearDocumentPreview,
+  releaseDocumentPreview,
+  renderDocument,
+} from "./document";
 import { bindPreviewLinks } from "./preview";
 import {
   detectDocMode,
@@ -57,6 +61,7 @@ export class DocPage {
   private resizeTimer: ReturnType<typeof setTimeout> | undefined;
   private infoTimer: ReturnType<typeof setTimeout> | undefined;
   private renderKey = "";
+  private importRevision = 0;
   private released = false;
   private layoutReadyAt = 0;
   private scrollSource: "editor" | "preview" | null = null;
@@ -323,22 +328,22 @@ export class DocPage {
     this.shell.fileName = fileName;
     this.savedText = savedText ?? text;
     this.documentID = documentId;
+    this.renderKey = "";
+    clearDocumentPreview(this.shell.preview);
+    this.shell.preview.classList.toggle(
+      "document-preview-rendering",
+      this.shell.preview.classList.contains("document-preview-pending"),
+    );
+    const revision = ++this.importRevision;
     this.updateControls();
     this.emitMode();
     this.shell.setDisplay(this.display);
     const importedID = this.documentID;
     const notifyLoaded = () => {
-      if (this.documentID !== importedID) return;
-      const sendLoaded = () => {
-        if (this.documentID === importedID) {
-          void post("doc.loaded", { documentId: importedID });
-        }
-      };
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(sendLoaded);
-      } else {
-        sendLoaded();
-      }
+      if (this.importRevision !== revision || this.documentID !== importedID)
+        return;
+      this.shell.preview.classList.remove("document-preview-rendering");
+      void post("doc.loaded", { documentId: importedID });
     };
     if (this.display === "preview" || this.display === "split") {
       void this.render().finally(notifyLoaded);
@@ -559,6 +564,10 @@ export class DocPage {
   togglePreview() {
     this.cycleDisplayMode();
   }
+  setPreviewPending(pending: boolean) {
+    this.shell.preview.classList.toggle("document-preview-pending", pending);
+  }
+
   async render() {
     this.released = false;
     while (performance.now() < this.layoutReadyAt) {
@@ -578,11 +587,7 @@ export class DocPage {
       this.mode === "mermaid",
     );
     const key = `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.preview.clientWidth}:${this.shell.text}`;
-    if (
-      key === this.renderKey &&
-      (this.shell.preview.childElementCount > 0 || this.text() === "")
-    )
-      return this.pending;
+    if (key === this.renderKey) return this.pending;
     this.renderKey = key;
     const documentId = this.documentID;
     this.pending = renderDocument(this.shell.preview, this.text(), {
@@ -724,6 +729,8 @@ export class DocPage {
   }
   async restore(state: Partial<DocumentState>) {
     clearTimeout(this.draftTimer);
+    this.importRevision++;
+    this.shell.preview.classList.remove("document-preview-rendering");
     this.shell.restore(state);
     const restoredName = state.fileName ?? null;
     const extension = restoredName?.split(".").pop()?.toLowerCase();

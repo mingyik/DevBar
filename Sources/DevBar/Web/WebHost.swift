@@ -143,6 +143,10 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     return true
   }
 
+  func setDocumentPreviewPending(_ pending: Bool) {
+    send(type: "doc.previewPending", payload: ["pending": .bool(pending)])
+  }
+
   func toggleDocumentMode() { send(type: "doc.toggleMode", payload: [:]) }
 
   func cycleDocumentMode() { send(type: "doc.cycleMode", payload: [:]) }

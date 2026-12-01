@@ -77,6 +77,11 @@ export async function renderDocument(
   }
 }
 
+export function clearDocumentPreview(root: HTMLElement): void {
+  revisions.set(root, (revisions.get(root) ?? 0) + 1);
+  root.replaceChildren();
+}
+
 export function releaseDocumentPreview(doc: Document): void {
   previews.get(doc)?.releaseMemory();
 }

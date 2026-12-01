@@ -81,6 +81,9 @@ const bridge = {
         );
         break;
       }
+      case "doc.previewPending":
+        doc.setPreviewPending(payload.pending === true);
+        break;
       case "doc.toggleMode":
       case "doc.cycleMode":
         await transitions.catch(() => {});
