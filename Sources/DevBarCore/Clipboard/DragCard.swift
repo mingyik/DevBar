@@ -5,6 +5,11 @@ public enum DragCard: Sendable {
   public static let height: CGFloat = 56
   public static let minWidth: CGFloat = 160
   public static let maxWidth: CGFloat = 260
+  public static let floatingMinWidth: CGFloat = 220
+  public static let floatingMaxWidth: CGFloat = 320
+  public static let floatingCompactHeight: CGFloat = 64
+  public static let floatingImageHeight: CGFloat = 84
+  public static let floatingMaxHeight: CGFloat = 112
 
   /// Preserve the image ratio while filling the slot; callers clip to its bounds.
   public static func imageFillFrame(size: CGSize, in slot: CGRect) -> CGRect {

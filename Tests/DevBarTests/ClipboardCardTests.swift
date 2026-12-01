@@ -98,8 +98,29 @@ struct ClipboardCardTests {
       title: "", subtitle: "474 × 474", fileCount: 0,
       thumbnail: NSImage(size: NSSize(width: 40, height: 40)),
       swatch: nil, scheme: .light, glass: true)
-    #expect(card.image.size.width == DragCard.minWidth + 20)
-    #expect(card.image.size.width <= DragCard.maxWidth + 20)
+    #expect(card.image.size.width == DragCard.floatingMinWidth + 20)
+    #expect(card.image.size.width <= DragCard.floatingMaxWidth + 20)
+    #expect(card.image.size.height == DragCard.floatingImageHeight + 20)
+  }
+
+  @Test @MainActor func floatingMultilineCardGrowsUpToFourLinesAndStaysWithinBounds() {
+    let shortCard = DragCardImage.make(
+      title: "短文本", subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
+      scheme: .light, glass: true, footer: "3 字符", multilineContent: true, tag: "TEXT")
+    let tallCard = DragCardImage.make(
+      title: [
+        "第一行：这是一段比较长的多行剪贴板文本内容",
+        "第二行：用于验证悬浮卡片自适应高度",
+        "第三行：最多显示四行并保持舒适行距",
+        "第四行：超过四行会在末尾自动省略",
+        "第五行：这一行应当被截断",
+      ].joined(separator: "\n"),
+      subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
+      scheme: .dark, glass: true, footer: "88 字符", multilineContent: true, tag: "TEXT")
+    #expect(shortCard.image.size.height == DragCard.floatingCompactHeight + 20)
+    #expect(tallCard.image.size.height > shortCard.image.size.height)
+    #expect(tallCard.image.size.height <= DragCard.floatingMaxHeight + 20)
+    #expect(tallCard.image.size.width <= DragCard.floatingMaxWidth + 20)
   }
 
   @Test @MainActor func floatingTextPreviewUsesAtMostTwoLines() {

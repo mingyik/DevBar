@@ -342,7 +342,7 @@ import SwiftUI
     glass.blendingMode = .behindWindow
     glass.state = .active
     glass.wantsLayer = true
-    glass.layer?.cornerRadius = 10
+    glass.layer?.cornerRadius = 12
     glass.layer?.masksToBounds = true
     container.addSubview(glass)
     container.addSubview(view)
