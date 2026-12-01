@@ -66,31 +66,38 @@ import SwiftUI
       }
     }
   }
-  static func frame(pointer: NSPoint, size: NSSize, visible: NSRect) -> NSRect {
+  static func frame(
+    pointer: NSPoint, size: NSSize, visible: NSRect, headroom: CGFloat = 0
+  ) -> NSRect {
     let gap: CGFloat = 26
     let x = min(max(pointer.x - size.width / 2, visible.minX), visible.maxX - size.width)
     let above = pointer.y + gap
-    let below = pointer.y - gap - size.height
+    let below = pointer.y - gap - size.height + headroom
     let rawY = above + size.height <= visible.maxY ? above : below
     let y = min(max(rawY, visible.minY), visible.maxY - size.height)
     return NSRect(x: x, y: y, width: size.width, height: size.height)
   }
-  static func caretFrame(caret: NSRect, size: NSSize, visible: NSRect) -> NSRect {
+  static func caretFrame(
+    caret: NSRect, size: NSSize, visible: NSRect, headroom: CGFloat = 0
+  ) -> NSRect {
     let gap: CGFloat = 32
     let x = min(max(caret.midX - size.width / 2, visible.minX), visible.maxX - size.width)
     let above = caret.maxY + gap
-    let below = caret.minY - gap - size.height
+    let below = caret.minY - gap - size.height + headroom
     let y = above + size.height <= visible.maxY ? above : below
     return NSRect(
       x: x, y: min(max(y, visible.minY), visible.maxY - size.height),
       width: size.width, height: size.height)
   }
-  static func fallbackFrame(pointer: NSPoint, size: NSSize, visible: NSRect) -> NSRect {
+  static func fallbackFrame(
+    pointer: NSPoint, size: NSSize, visible: NSRect, headroom: CGFloat = 0
+  ) -> NSRect {
     guard visible.contains(pointer) else {
       return centeredFrame(
-        center: NSPoint(x: visible.midX, y: visible.midY), size: size, visible: visible)
+        center: NSPoint(x: visible.midX, y: visible.midY + headroom / 2), size: size,
+        visible: visible)
     }
-    return frame(pointer: pointer, size: size, visible: visible)
+    return frame(pointer: pointer, size: size, visible: visible, headroom: headroom)
   }
   func show(index: Int, count: Int, content: ClipCardContent, boundary: Bool, target: pid_t? = nil)
   {
@@ -148,6 +155,7 @@ import SwiftUI
   private func positionCard() {
     needsPointerPosition = false
     let size = panel.frame.size
+    let headroom = DragCardImage.floatingHeadroom
     let anchor = pointer ?? mouseLocation()
     let targetFrame: NSRect
     if let caret,
@@ -155,11 +163,14 @@ import SwiftUI
         $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY))
       })
     {
-      targetFrame = Self.caretFrame(caret: caret, size: size, visible: screen.visibleFrame)
+      targetFrame = Self.caretFrame(
+        caret: caret, size: size, visible: screen.visibleFrame, headroom: headroom)
     } else if let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) {
-      targetFrame = Self.frame(pointer: anchor, size: size, visible: screen.visibleFrame)
+      targetFrame = Self.frame(
+        pointer: anchor, size: size, visible: screen.visibleFrame, headroom: headroom)
     } else if let screen = NSScreen.main ?? NSScreen.screens.first {
-      targetFrame = Self.fallbackFrame(pointer: anchor, size: size, visible: screen.visibleFrame)
+      targetFrame = Self.fallbackFrame(
+        pointer: anchor, size: size, visible: screen.visibleFrame, headroom: headroom)
     } else {
       return
     }
@@ -283,8 +294,7 @@ import SwiftUI
 
   private func installSurface() {
     let frame = DragCardImage.floatingFrame
-    let pad = DragCardImage.floatingPadding
-    let glass = NSVisualEffectView(frame: frame.insetBy(dx: pad, dy: pad))
+    let glass = NSVisualEffectView(frame: DragCardImage.floatingBounds)
     glass.material = .popover
     glass.blendingMode = .behindWindow
     glass.state = .active

@@ -541,15 +541,19 @@ struct ClipboardDragView: NSViewRepresentable {
   }
 
   static let floatingPadding: CGFloat = 10
+  static let floatingHeadroom: CGFloat = 20
   static let floatingCornerRadius: CGFloat = 12
+  static let floatingBounds = NSRect(
+    x: floatingPadding, y: floatingPadding, width: DragCard.floatingWidth,
+    height: DragCard.floatingHeight)
   static let floatingFrame = NSRect(
-    x: 0, y: 0, width: DragCard.floatingWidth + 2 * floatingPadding,
-    height: DragCard.floatingHeight + 2 * floatingPadding)
+    x: 0, y: 0, width: floatingBounds.maxX + floatingPadding,
+    height: floatingBounds.maxY + floatingPadding + floatingHeadroom)
 
   static func floatingChrome(scheme: ColorScheme) -> NSImage {
     let image = NSImage(size: floatingFrame.size)
     image.lockFocus()
-    let bounds = floatingFrame.insetBy(dx: floatingPadding, dy: floatingPadding)
+    let bounds = floatingBounds
     let path = NSBezierPath(
       roundedRect: bounds, xRadius: floatingCornerRadius, yRadius: floatingCornerRadius)
     if scheme == .dark {
@@ -573,6 +577,7 @@ struct ClipboardDragView: NSViewRepresentable {
     NSColor(DesignTokens.lineBorder(scheme)).setStroke()
     path.stroke()
 
+    FloatingClipboardDog.draw(on: bounds, scheme: scheme)
     image.unlockFocus()
     return image
   }
@@ -611,7 +616,7 @@ struct ClipboardDragView: NSViewRepresentable {
     let lineHeight: CGFloat = 17
     let image = NSImage(size: floatingFrame.size)
     image.lockFocus()
-    let bounds = floatingFrame.insetBy(dx: floatingPadding, dy: floatingPadding)
+    let bounds = floatingBounds
 
     var textX = bounds.minX + horizontalPad
     if let swatch {

@@ -144,7 +144,7 @@ struct ClipboardCardTests {
       thumbnail: NSImage(size: NSSize(width: 40, height: 60)), swatch: nil,
       fileCount: 0, boundary: true, tag: "PNG")
 
-    #expect(frame.size == NSSize(width: 300, height: 104))
+    #expect(frame.size == NSSize(width: 300, height: 124))
     #expect(card.panel.frame == frame)
     #expect(card.panel.contentView === container)
     #expect(container.subviews.first { $0 is NSVisualEffectView } === glass)
@@ -157,6 +157,17 @@ struct ClipboardCardTests {
     #expect(card.panel.contentView === container)
   }
 
+  @Test @MainActor func floatingCardKeepsItsBodyClearOfTheCaretNearTheTopEdge() {
+    let visible = NSRect(x: 0, y: 0, width: 800, height: 600)
+    let caret = NSRect(x: 790, y: 572, width: 1, height: 16)
+    let frame = ClipboardCard.caretFrame(
+      caret: caret, size: DragCardImage.floatingFrame.size, visible: visible,
+      headroom: DragCardImage.floatingHeadroom)
+    #expect(visible.contains(frame))
+    #expect(frame.maxY == 560)
+    #expect(frame.height == 124)
+  }
+
   @Test @MainActor func floatingCardCastsAnOutwardHaloOnlyInDarkMode() throws {
     func raster(_ scheme: ColorScheme) throws -> NSBitmapImageRep {
       let card = DragCardImage.floatingChrome(scheme: scheme)
@@ -167,14 +178,14 @@ struct ClipboardCardTests {
     let dark = try raster(.dark)
     let light = try raster(.light)
     let dx = dark.pixelsWide / 300
-    let dy = dark.pixelsHigh / 104
-    for (x, y) in [(8, 52), (292, 52), (150, 8), (150, 96)] {
+    let dy = dark.pixelsHigh / 124
+    for (x, y) in [(8, 72), (292, 72), (150, 28), (150, 116)] {
       let darkPixel = try #require(dark.colorAt(x: x * dx, y: y * dy))
       let lightPixel = try #require(light.colorAt(x: x * dx, y: y * dy))
       #expect(darkPixel.alphaComponent > 0.02)
       #expect(lightPixel.alphaComponent == 0)
     }
-    let interior = try #require(dark.colorAt(x: 12 * dx, y: 52 * dy))
+    let interior = try #require(dark.colorAt(x: 12 * dx, y: 72 * dy))
     #expect(interior.alphaComponent == 0)
   }
 
