@@ -383,7 +383,17 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       PasteboardBridge.writePNGBase64(payload["pngBase64"]?.stringValue ?? "")
       onClipboardWrite?(NSPasteboard.general.changeCount)
       return #"{"ok":true}"#
-    case "preview.exportImage":
+    case "preview.export", "preview.exportImage":
+      let format: PreviewImage.Format
+      if envelope.type == "preview.exportImage" {
+        format = .png
+      } else {
+        guard let raw = payload["format"]?.stringValue,
+          let requested = PreviewImage.Format(rawValue: raw)
+        else { return #"{"status":"failed"}"# }
+        format = requested
+      }
+      let highContrast = payload["contrast"] == .string("high")
       guard case .number(let width) = payload["width"], case .number(let height) = payload["height"]
       else { return "{}" }
       #if DEBUG
@@ -404,12 +414,13 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         css: payload["css"]?.stringValue ?? "",
         theme: payload["theme"]?.stringValue ?? "light",
         background: payload["background"]?.stringValue ?? "",
+        format: format, highContrast: highContrast,
         directory: exportDirectory ?? DataLocations.captures,
         host: webView.window?.contentView)
       if let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
         object["status"] as? String == "saved"
       {
-        onClipboardWrite?(NSPasteboard.general.changeCount)
+        if format == .png { onClipboardWrite?(NSPasteboard.general.changeCount) }
         if let path = object["path"] as? String {
           onPreviewExportSaved?(path)
         }

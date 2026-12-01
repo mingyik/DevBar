@@ -2,6 +2,8 @@ import type { PageShell } from "../editor/page-shell";
 import { post } from "../bridge/client";
 import { strings } from "../strings";
 
+export type PreviewExportFormat = "png" | "pdf" | "html";
+
 export type PreviewExportTarget = Pick<
   PageShell,
   "kind" | "preview" | "content" | "info" | "updateInfo"
@@ -43,15 +45,19 @@ export function collectCSS(): string {
 export async function exportPreview(
   shell: PreviewExportTarget,
   content?: Node,
+  format: PreviewExportFormat = "png",
 ): Promise<void> {
+  const settings = document.documentElement;
+  const theme = settings.dataset.theme === "dark" ? "dark" : "light";
+  const contrast = settings.dataset.contrast ?? "normal";
+  const background = getComputedStyle(settings)
+    .getPropertyValue("--snapshot-background")
+    .trim();
   const root = document.createElement("div");
   root.className = "snapshot-root snapshot-measure";
   if (shell.kind === "doc") {
     root.classList.add("prose");
-    root.classList.toggle(
-      "large",
-      document.documentElement.dataset.size === "large",
-    );
+    root.classList.toggle("large", settings.dataset.size === "large");
   }
   // A4 width at 96 CSS dpi; PNG is still rendered at 2x.
   root.style.width = `${shell.kind === "doc" ? 794 : shell.content.clientWidth}px`;
@@ -65,24 +71,28 @@ export async function exportPreview(
   document.body.append(root);
   try {
     await document.fonts.ready;
+    if (format === "pdf") {
+      await Promise.allSettled(
+        Array.from(root.querySelectorAll("img"), (image) => image.decode()),
+      );
+    }
     const width = root.getBoundingClientRect().width,
       height = root.scrollHeight;
-    if (!imageDimensions(width, height, 2, shell.kind)) {
+    if (format === "png" && !imageDimensions(width, height, 2, shell.kind)) {
       shell.updateInfo(strings.imageTooLarge);
       return;
     }
     root.classList.remove("snapshot-measure");
-    const result = await post("preview.exportImage", {
+    const result = await post("preview.export", {
+      format,
+      contrast,
       page: shell.kind,
       width,
       height,
       html: root.outerHTML,
       css: collectCSS(),
-      theme:
-        document.documentElement.dataset.theme === "dark" ? "dark" : "light",
-      background: getComputedStyle(document.documentElement)
-        .getPropertyValue("--snapshot-background")
-        .trim(),
+      theme,
+      background,
     });
     if (result.status === "saved" && typeof result.path === "string") {
       shell.updateInfo();
@@ -90,7 +100,9 @@ export async function exportPreview(
       shell.updateInfo(
         result.status === "tooLarge"
           ? strings.imageTooLarge
-          : strings.imageFailed,
+          : format === "png"
+            ? strings.imageFailed
+            : strings.exportFailed,
       );
   } finally {
     root.remove();

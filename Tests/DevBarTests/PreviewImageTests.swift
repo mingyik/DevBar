@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import Testing
 
 @testable import DevBar
@@ -116,6 +117,70 @@ import Testing
     let boundary = try #require(bitmap.colorAt(x: 8, y: row)?.usingColorSpace(.sRGB))
     #expect(abs(top.redComponent - boundary.redComponent) < 0.08)
   }
+}
+
+private let darkExportBackground = "#252527"  // devbar:allow-color
+
+@Test @MainActor func markdownPreviewPDFContainsTheWholeDocumentInItsTheme() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let exporter = PreviewImage()
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 180, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let result = await exporter.export(
+    page: "doc", width: 180, height: 2_500,
+    html: """
+      <div class="snapshot-root"><div>First paragraph</div>
+      <div style="height:2400px"></div><div>Last paragraph</div></div>
+      """,
+    css: "html[data-theme=dark]{color:white}", theme: "dark", background: darkExportBackground,
+    format: .pdf, directory: directory, host: window.contentView)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  let url = URL(fileURLWithPath: try #require(reply["path"]))
+  #expect(url.pathExtension == "pdf")
+  let pdf = try #require(PDFDocument(url: url))
+  #expect(pdf.string?.contains("First paragraph") == true)
+  #expect(pdf.string?.contains("Last paragraph") == true)
+  let page = try #require(pdf.page(at: 0))
+  let thumbnail = page.thumbnail(of: CGSize(width: 45, height: 625), for: .mediaBox)
+  let tiff = try #require(thumbnail.tiffRepresentation)
+  let bitmap = try #require(NSBitmapImageRep(data: tiff))
+  let background = try #require(
+    bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+  #expect(abs(background.redComponent - 37.0 / 255) < 0.06)
+}
+
+@Test @MainActor func markdownPreviewHTMLKeepsTheThemeAndInlineResourcesWithoutPNGLimits()
+  async throws
+{
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let exporter = PreviewImage()
+  let markup = """
+    <div class="snapshot-root"><p>Document</p>
+    <img src="data:image/png;base64,abc=" alt="Image">
+    <svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg></div>
+    """
+  let result = await exporter.export(
+    page: "doc", width: 794, height: 25_000, html: markup, css: ".snapshot-root{padding:12px}",
+    theme: "dark", background: darkExportBackground, format: .html, highContrast: true,
+    directory: directory)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  let url = URL(fileURLWithPath: try #require(reply["path"]))
+  let html = try String(contentsOf: url, encoding: .utf8)
+  #expect(url.pathExtension == "html")
+  #expect(html.contains(#"data-theme="dark" data-contrast="high""#))
+  #expect(html.contains("background:\(darkExportBackground)"))
+  #expect(html.contains(".snapshot-root{padding:12px}"))
+  #expect(html.contains("script-src 'none'"))
+  #expect(html.contains(markup))
 }
 
 @Test @MainActor func importedMarkdownImageRendersAndExportsBelowTheViewport() async throws {

@@ -704,10 +704,17 @@ import Testing
       const toolbar = content.querySelector('.page-toolbar');
       const clear = previewActions.querySelector('.icon-clear');
       const image = previewActions.querySelector('.icon-exportImage');
+      const menu = content.querySelector('.doc-export-menu');
+      image?.click();
+      const menuOpens = menu?.matches(':popover-open') === true;
+      const formats = Array.from(menu?.querySelectorAll('[role=menuitem]') ?? [],
+        item => item.textContent).join(',');
+      if (menuOpens) menu.hidePopover();
       const reading = previewActions.querySelector('.icon-solidReading');
       return content.classList.contains('split') && editorActions === null
         && content.querySelector('.icon-save') === null
         && clear !== null && image !== null && reading === null
+        && menuOpens && formats === 'PDF,HTML,图片（PNG）'
         && getComputedStyle(toolbar).display === 'none'
         && getComputedStyle(content.querySelector('.file-label')).display === 'none'
         && getComputedStyle(clear).display === 'flex'

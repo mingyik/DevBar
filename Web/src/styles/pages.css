@@ -597,3 +597,32 @@ body {
 #doc .preview {
   z-index: 2;
 }
+
+#doc .doc-export-menu {
+  position: fixed;
+  inset: auto 12px 48px auto;
+  margin: 0;
+  min-width: 116px;
+  padding: 4px;
+  border: var(--stroke-hairline) solid var(--line-border);
+  border-radius: var(--radius-small);
+  background: var(--snapshot-background);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px -4px var(--line-divider);
+}
+#doc .doc-export-item {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-inline);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+#doc .doc-export-item:hover,
+#doc .doc-export-item:focus-visible {
+  background: var(--panel-control);
+}

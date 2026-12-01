@@ -20,7 +20,7 @@ import {
 import type { PageState } from "../editor/page-shell";
 import { post } from "../bridge/client";
 import { strings } from "../strings";
-import { exportPreview } from "../preview/export";
+import { exportPreview, type PreviewExportFormat } from "../preview/export";
 import { releaseDocumentPreview, renderDocument } from "./document";
 import { bindPreviewLinks } from "./preview";
 import {
@@ -51,6 +51,7 @@ export class DocPage {
   private documentID: string | null = null;
   private previewAllowed = true;
   private saveInProgress = false;
+  private exportInProgress = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
   private resizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -63,6 +64,7 @@ export class DocPage {
   private toggle: HTMLButtonElement;
   private clearButton: HTMLButtonElement;
   private exportButton: HTMLButtonElement;
+  private exportMenu = element("div", "doc-export-menu");
   private lastReportedDirty: boolean | null = null;
   private previewActions = element(
     "div",
@@ -102,11 +104,60 @@ export class DocPage {
     this.clearButton = iconButton("clear", () => {
       this.clear();
     });
-    this.exportButton = iconButton("exportImage", () => {
-      void this.export();
+    this.exportButton = element("button", "icon-button icon-exportImage");
+    this.exportButton.type = "button";
+    setIcon(this.exportButton, "exportImage");
+    this.exportButton.setAttribute("aria-haspopup", "menu");
+    this.exportButton.setAttribute("popovertarget", "doc-export-menu");
+    this.exportMenu.id = "doc-export-menu";
+    this.exportMenu.setAttribute("popover", "auto");
+    this.exportMenu.setAttribute("role", "menu");
+    this.exportMenu.setAttribute("aria-label", strings.exportDocument);
+    const formats = [
+      ["pdf", strings.exportPDF],
+      ["html", strings.exportHTML],
+      ["png", strings.exportPNG],
+    ] as const;
+    const entries = formats.map(([format, title]) => {
+      const button = element("button", "doc-export-item", title);
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.onclick = () => {
+        this.exportMenu.hidePopover();
+        void this.export(format);
+      };
+      return button;
+    });
+    entries[0].autofocus = true;
+    this.exportMenu.append(...entries);
+    this.exportMenu.addEventListener("beforetoggle", () => {
+      const anchor = this.previewActions.getBoundingClientRect();
+      this.exportMenu.style.right = `${window.innerWidth - anchor.right}px`;
+      this.exportMenu.style.bottom = `${window.innerHeight - anchor.top + 6}px`;
+    });
+    this.exportMenu.addEventListener("keydown", (event) => {
+      const index = entries.findIndex(
+        (entry) => entry === document.activeElement,
+      );
+      const count = entries.length;
+      const next =
+        event.key === "ArrowDown"
+          ? (index + 1) % count
+          : event.key === "ArrowUp"
+            ? index < 0
+              ? count - 1
+              : (index + count - 1) % count
+            : event.key === "Home"
+              ? 0
+              : event.key === "End"
+                ? count - 1
+                : -1;
+      if (next < 0) return;
+      event.preventDefault();
+      entries[next].focus();
     });
     this.previewActions.append(this.clearButton, this.exportButton);
-    shell.content.append(this.previewActions);
+    shell.content.append(this.previewActions, this.exportMenu);
     shell.preview.classList.add("prose");
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(() => {
@@ -314,7 +365,8 @@ export class DocPage {
     this.toggle.hidden = true; // Mode control lives in the native title bar.
     setButtonLabel(this.clearButton, strings.clear);
     this.exportButton.hidden = !this.previewAllowed;
-    setButtonLabel(this.exportButton, strings.exportImage);
+    if (!this.previewAllowed) this.exportMenu.hidePopover();
+    setButtonLabel(this.exportButton, strings.exportDocument);
     this.previewActions.hidden = false;
     const dirty = this.dirty();
     if (dirty !== this.lastReportedDirty) {
@@ -584,6 +636,7 @@ export class DocPage {
   }
 
   async releaseMemory(): Promise<void> {
+    this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);
     await this.cacheDraft();
     this.released = true;
@@ -599,15 +652,26 @@ export class DocPage {
     releaseMermaidCache();
     await releaseHighlighter();
   }
-  async export() {
-    if (!this.previewAllowed) return;
+  async export(format: PreviewExportFormat = "png") {
+    if (!this.previewAllowed || this.exportInProgress) return;
+    this.exportInProgress = true;
+    this.exportButton.disabled = true;
     const restoreSource = this.display === "source";
     if (restoreSource) this.shell.setDisplay("preview");
-    await this.render();
-    await this.pending;
-    await exportPreview(this.shell);
-    if (restoreSource) {
-      this.shell.setDisplay("source");
+    try {
+      await this.render();
+      await this.pending;
+      if (!this.shell.root.hidden && !this.released)
+        await exportPreview(this.shell, undefined, format);
+    } catch {
+      this.shell.updateInfo(
+        format === "png" ? strings.imageFailed : strings.exportFailed,
+      );
+    } finally {
+      this.exportInProgress = false;
+      this.exportButton.disabled = false;
+      if (restoreSource && this.display === "source")
+        this.shell.setDisplay("source");
     }
   }
   documentStatus(textOverride?: string | null) {

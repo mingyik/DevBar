@@ -3,9 +3,13 @@ import DevBarCapture
 import WebKit
 import os
 
-/// Full-page preview PNG assembled from the isolated export WebView viewport.
+/// Exports the rendered preview using an isolated WebView for PNG and PDF.
 /// The live panel is never resized or scrolled.
 @MainActor final class PreviewImage: NSObject, WKNavigationDelegate {
+  enum Format: String {
+    case png, pdf, html
+  }
+
   private let logger = Logger(subsystem: "local.devbar.app", category: "preview")
   private var savedPaths = Set<String>()
   private var busy = false
@@ -41,31 +45,35 @@ import os
     releaseCanvas()
   }
 
-  static func destination(directory: URL, now: Date, exists: (String) -> Bool) -> URL {
+  static func destination(
+    directory: URL, now: Date, format: Format = .png, exists: (String) -> Bool
+  ) -> URL {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-    let base = "DevBar 截图 \(formatter.string(from: now))"
-    var url = directory.appending(path: "\(base).png")
+    let prefix = format == .png ? "DevBar 截图" : Strings.documentExportFileName
+    let base = "\(prefix) \(formatter.string(from: now))"
+    var url = directory.appending(path: "\(base).\(format.rawValue)")
     var index = 2
     while exists(url.path) {
-      url = directory.appending(path: "\(base) (\(index)).png")
+      url = directory.appending(path: "\(base) (\(index)).\(format.rawValue)")
       index += 1
     }
     return url
   }
 
-  static func snapshotDocument(html: String, css: String, theme: String, background: String)
-    -> String
-  {
+  static func snapshotDocument(
+    html: String, css: String, theme: String, background: String, highContrast: Bool = false
+  ) -> String {
     let safeTheme = theme == "dark" ? "dark" : "light"
+    let contrast = highContrast ? "high" : "normal"
     let safeCSS = css.replacingOccurrences(
       of: "</style", with: "<\\/style", options: .caseInsensitive)
     let backdrop =
       sanitizedHex(background).map { "html,body{background:\($0)}" }
       ?? "html,body{background:var(--snapshot-background)}"
     return """
-      <!doctype html><html data-theme="\(safeTheme)"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
+      <!doctype html><html data-theme="\(safeTheme)" data-contrast="\(contrast)"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
       \(safeCSS)
       \(backdrop)
       html,body{margin:0;display:block;height:auto;overflow:visible}
@@ -85,13 +93,17 @@ import os
     css: String,
     theme: String,
     background: String,
+    format: Format = .png,
+    highContrast: Bool = false,
     directory: URL? = nil, host: NSView? = nil
   ) async -> String {
-    guard page == "json" || page == "doc", !busy, !html.isEmpty else {
+    guard page == "doc" || (page == "json" && format == .png), !busy, !html.isEmpty else {
       return #"{"status":"failed"}"#
     }
-    guard let pixels = Self.dimensions(width: width, height: height, page: page) else {
-      return #"{"status":"tooLarge"}"#
+    let pixels = Self.dimensions(width: width, height: height, page: page)
+    if format == .png && pixels == nil { return #"{"status":"tooLarge"}"# }
+    if format == .pdf && (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+      return #"{"status":"failed"}"#
     }
     busy = true
     defer {
@@ -101,32 +113,46 @@ import os
         releaseCanvas()
       }
     }
-    guard let host = host ?? NSApp?.keyWindow?.contentView else { return #"{"status":"failed"}"# }
-    let viewportHeight: Double = page == "doc" ? 1024 : 512
-    let view = ensureCanvas(width: width, height: min(height, viewportHeight), host: host)
-    let loaded = await load(
-      Self.snapshotDocument(html: html, css: css, theme: theme, background: background), in: view)
-    guard loaded else { return #"{"status":"failed"}"# }
-    try? await Task.sleep(for: .milliseconds(200))
-    let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let document = Self.snapshotDocument(
+      html: html, css: css, theme: theme, background: background, highContrast: highContrast)
     do {
-      let data = try CaptureFileWriter.encode(
-        await tiledSnapshot(view, width: width, height: height, pixels: pixels, scale: scale))
+      let data: Data
+      if format == .html {
+        data = Data(document.utf8)
+      } else {
+        guard let host = host ?? NSApp?.keyWindow?.contentView else {
+          return #"{"status":"failed"}"#
+        }
+        let viewportHeight: Double = page == "doc" ? 1024 : 512
+        let view = ensureCanvas(width: width, height: min(height, viewportHeight), host: host)
+        guard await load(document, in: view) else { return #"{"status":"failed"}"# }
+        if format == .pdf {
+          let configuration = WKPDFConfiguration()
+          configuration.rect = CGRect(x: 0, y: 0, width: width, height: height)
+          data = try await view.pdf(configuration: configuration)
+        } else {
+          guard let pixels else { return #"{"status":"tooLarge"}"# }
+          try? await Task.sleep(for: .milliseconds(200))
+          let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+          data = try CaptureFileWriter.encode(
+            await tiledSnapshot(view, width: width, height: height, pixels: pixels, scale: scale))
+        }
+      }
       let folder =
         directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
-      let file = Self.destination(directory: folder, now: Date()) {
+      let file = Self.destination(directory: folder, now: Date(), format: format) {
         FileManager.default.fileExists(atPath: $0)
       }
       try data.write(to: file, options: .atomic)
-      if writesClipboard { PasteboardBridge.writePNG(data, file: file) }
+      if format == .png, writesClipboard { PasteboardBridge.writePNG(data, file: file) }
       savedPaths.insert(file.path)
-      lastSavedPath = file.path
+      if format == .png { lastSavedPath = file.path }
       logger.notice(
-        "previewImage px=\(pixels.0, privacy: .public)x\(pixels.1, privacy: .public) bytes=\(data.count, privacy: .public)"
+        "previewExport format=\(format.rawValue, privacy: .public) bytes=\(data.count, privacy: .public)"
       )
       return BridgeJSON.object(["status": .string("saved"), "path": .string(file.path)]).canonical()
     } catch {
-      logger.error("previewImageFailed")
+      logger.error("previewExportFailed format=\(format.rawValue, privacy: .public)")
       return #"{"status":"failed"}"#
     }
   }
