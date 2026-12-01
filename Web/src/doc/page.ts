@@ -275,8 +275,25 @@ export class DocPage {
     this.updateControls();
     this.emitMode();
     this.shell.setDisplay(this.display);
-    if (this.display === "preview" || this.display === "split")
-      void this.render();
+    const importedID = this.documentID;
+    const notifyLoaded = () => {
+      if (this.documentID !== importedID) return;
+      const sendLoaded = () => {
+        if (this.documentID === importedID) {
+          void post("doc.loaded", { documentId: importedID });
+        }
+      };
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(sendLoaded);
+      } else {
+        sendLoaded();
+      }
+    };
+    if (this.display === "preview" || this.display === "split") {
+      void this.render().finally(notifyLoaded);
+    } else {
+      notifyLoaded();
+    }
   }
   private updateControls() {
     this.shell.fileDirty = this.dirty();

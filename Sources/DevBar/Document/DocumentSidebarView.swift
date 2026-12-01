@@ -34,6 +34,7 @@ struct DocumentSidebarView: View {
   @Bindable var session: DocumentSession
   var width: CGFloat = 240
   let documentDirty: Bool
+  var pendingSelectionID: String?
   let onOpen: (DocumentSidebarEntry) -> Void
   let onNew: () -> Void
   let onPick: () -> Void
@@ -60,8 +61,9 @@ struct DocumentSidebarView: View {
   private func rows(_ entries: [DocumentSidebarEntry]) -> some View {
     LazyVStack(alignment: .leading, spacing: 2) {
       ForEach(entries) { entry in
+        let isSelected = pendingSelectionID.map { entry.id == $0 } ?? entry.selected
         DocumentSidebarRow(
-          entry: entry, scheme: scheme,
+          entry: entry, selected: isSelected, scheme: scheme,
           onOpen: { onOpen(entry) }, onAction: { onAction(entry, $0) })
       }
     }
@@ -112,9 +114,11 @@ struct DocumentSidebarView: View {
 
 private struct DocumentSidebarRow: View {
   let entry: DocumentSidebarEntry
+  let selected: Bool
   let scheme: ColorScheme
   let onOpen: () -> Void
   let onAction: (DocumentSidebarAction) -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var hovered = false
   @State private var editing = false
   @State private var name = ""
@@ -151,7 +155,8 @@ private struct DocumentSidebarRow: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       RoundedRectangle(cornerRadius: DesignTokens.radiusSmall, style: .continuous)
-        .fill(DesignTokens.panelControl(scheme).opacity(entry.selected ? 1 : hovered ? 0.45 : 0))
+        .fill(DesignTokens.panelControl(scheme).opacity(selected ? 1 : hovered ? 0.45 : 0))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
     }
     .onHover { hovered = $0 }
     .contextMenu {
@@ -172,18 +177,22 @@ private struct DocumentSidebarRow: View {
   }
 
   private var titleLabel: some View {
-    let doubleClick = TapGesture(count: 2).onEnded { _ in rename() }
-    let singleClick = TapGesture().onEnded { _ in onOpen() }
-    return Text(entry.title)
-      .font(.system(size: 13))
-      .foregroundStyle(DesignTokens.textPrimary(scheme))
-      .lineLimit(1)
-      .truncationMode(.middle)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
-      .gesture(doubleClick.exclusively(before: singleClick))
-      .accessibilityAddTraits(.isButton)
-      .accessibilityAction { onOpen() }
+    Button {
+      if NSApp.currentEvent?.clickCount == 2 {
+        rename()
+      } else {
+        onOpen()
+      }
+    } label: {
+      Text(entry.title)
+        .font(.system(size: 13))
+        .foregroundStyle(DesignTokens.textPrimary(scheme))
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 
   private func rename() {

@@ -26,6 +26,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var onImageImport: ((Data, String?) -> String?)?
   var onDraftSnapshot: (([String: Any]) -> Void)?
   var onDocumentDirty: ((Bool) -> Void)?
+  var onDocumentLoaded: ((String?) -> Void)?
 
   private let previewImage = PreviewImage()
   private let theme: ThemeManager
@@ -454,6 +455,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       if case .bool(let dirty) = payload["dirty"] {
         onDocumentDirty?(dirty)
       }
+      return "{}"
+    case "doc.loaded":
+      onDocumentLoaded?(payload["documentId"]?.stringValue)
       return "{}"
     case "state.save":
       if let screen = payload["screen"]?.stringValue, let state = payload["state"] {

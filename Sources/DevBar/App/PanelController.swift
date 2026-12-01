@@ -18,6 +18,8 @@ final class PanelController {
   let documents: DocumentSession
   private var documentPreviewCustomSize: CGSize?
   private var openGeneration = 0
+  private var loadingDocumentID: String?
+  private var documentLoadingTimeoutTask: Task<Void, Never>?
   private var documentAlertVisible = false
   private let host: NSHostingView<PanelView>
   private var layoutAnimationTask: Task<Void, Never>?
@@ -132,6 +134,12 @@ final class PanelController {
     }
     webHost.onDocumentDirty = { [weak self] dirty in
       self?.model.documentDirty = dirty
+    }
+    webHost.onDocumentLoaded = { [weak self] documentID in
+      guard let self else { return }
+      if self.loadingDocumentID == nil || self.loadingDocumentID == documentID {
+        self.finishDocumentLoading()
+      }
     }
     webHost.autoImport = model.autoImport
     webHost.documentImageBase = { [weak self] id in
@@ -254,6 +262,7 @@ final class PanelController {
     if previous != next {
       windowUserMoved = false
       documentPreviewCustomSize = nil
+      if next != .doc { finishDocumentLoading() }
     }
     if previous == .clipboard, next != .clipboard { releaseClipboardVisualCaches() }
     if next == .clipboard, clipboard.needsVisualCacheReload {
@@ -328,6 +337,7 @@ final class PanelController {
 
   private func finishDismiss() {
     layoutAnimationTask?.cancel()
+    finishDocumentLoading()
     documentPreviewCustomSize = nil
     panel.orderOut(nil)
     previewHideTask?.cancel()
@@ -925,11 +935,38 @@ final class PanelController {
   }
 
   private func resetDocumentPresentation(display: String) {
+    finishDocumentLoading()
     model.documentDirty = false
     model.documentDisplay = display
     documentPreviewCustomSize = nil
     if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
     webHost.resetDocument(display: display)
+  }
+
+  private func beginDocumentLoading(selectionID: String?) {
+    documentLoadingTimeoutTask?.cancel()
+    model.pendingDocumentSelectionID = selectionID
+    model.documentLoading = true
+    loadingDocumentID = nil
+    let generation = openGeneration
+    documentLoadingTimeoutTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(2))
+      guard let self, !Task.isCancelled, self.openGeneration == generation else { return }
+      self.finishDocumentLoading()
+    }
+  }
+
+  private func finishDocumentLoadingIfCurrent(_ generation: Int) {
+    guard generation == openGeneration else { return }
+    finishDocumentLoading()
+  }
+
+  private func finishDocumentLoading() {
+    documentLoadingTimeoutTask?.cancel()
+    documentLoadingTimeoutTask = nil
+    loadingDocumentID = nil
+    model.pendingDocumentSelectionID = nil
+    model.documentLoading = false
   }
 
   func importDroppedDocumentImage(_ url: URL) async -> Bool {
@@ -1007,11 +1044,15 @@ final class PanelController {
     openGeneration += 1
     let generation = openGeneration
     let startingPage = model.page
+    beginDocumentLoading(selectionID: url.standardizedFileURL.path)
     logger.notice("documentOpen start")
     let keepsDraftSilently =
       previewMarkdown && ["md", "markdown"].contains(url.pathExtension.lowercased())
     if !keepsDraftSilently {
-      guard await confirmReplaceIfNeeded(generation: generation) else { return }
+      guard await confirmReplaceIfNeeded(generation: generation) else {
+        finishDocumentLoadingIfCurrent(generation)
+        return
+      }
     }
     guard generation == openGeneration else { return }
     let result = await documents.read(url)
@@ -1019,6 +1060,7 @@ final class PanelController {
     logger.notice("documentOpen read done")
     switch result {
     case .failure(let error):
+      finishDocumentLoadingIfCurrent(generation)
       documents.pruneMissingRecent()
       if model.page == startingPage {
         model.toast = Strings.fileDropError(Self.dropReason(error))
@@ -1026,8 +1068,13 @@ final class PanelController {
     case .success(let opened):
       guard await stashCurrentDocumentDraft(), generation == openGeneration,
         !documents.saveInProgress
-      else { return }
+      else {
+        finishDocumentLoadingIfCurrent(generation)
+        return
+      }
       documents.adopt(opened)
+      loadingDocumentID = opened.id
+      model.pendingDocumentSelectionID = nil
       model.toast = ""
       model.page = .doc
       let opensInPreview = previewMarkdown && opened.mode == .markdown
@@ -1037,7 +1084,9 @@ final class PanelController {
         model.documentDisplay = "source"
       }
       if revealSidebar { model.documentSidebarVisible = true }
-      webHost.importDocument(opened, display: opensInPreview ? "preview" : nil)
+      if !webHost.importDocument(opened, display: opensInPreview ? "preview" : nil) {
+        finishDocumentLoadingIfCurrent(generation)
+      }
       reposition(animated: false)
     }
   }
@@ -1059,13 +1108,20 @@ final class PanelController {
     guard !sidebarActionInProgress, !documents.saveInProgress else { return }
     openGeneration += 1
     let generation = openGeneration
+    let targetSelectionID = documents.draft(id: id)?.url?.standardizedFileURL.path ?? id
+    beginDocumentLoading(selectionID: targetSelectionID)
     guard await confirmReplaceIfNeeded(generation: generation), generation == openGeneration,
       await stashCurrentDocumentDraft(), generation == openGeneration,
       !documents.saveInProgress, let candidate = documents.draft(id: id),
       webHost.importDocumentDraft(candidate),
       let draft = documents.activateDraft(id: id)
-    else { return }
+    else {
+      finishDocumentLoadingIfCurrent(generation)
+      return
+    }
 
+    loadingDocumentID = draft.id
+    model.pendingDocumentSelectionID = nil
     model.page = .doc
     model.toast = ""
     model.documentDisplay = draft.display

@@ -88,6 +88,8 @@ final class PanelModel {
   var documentDisplay = "preview"
   var documentSplit: Bool { documentDisplay == "split" }
   var documentDirty = false
+  var documentLoading = false
+  var pendingDocumentSelectionID: String?
   var documentSplitButtonTarget: String {
     documentDisplay == "preview" ? "split" : "preview"
   }

@@ -1346,3 +1346,48 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   )
   #expect(emptyPreview as? Bool == true)
 }
+
+@MainActor @Test func openingDocumentClearsLoadingStateAfterRenderAndOnFailure() async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let suite = "devbar.doc-loading.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: webRoot, defaults: defaults,
+    startClipboardMonitoring: false)
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  for _ in 0..<200 {
+    if await controller.webHost.documentSnapshot() != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+
+  let file = root.appending(path: "loaded.md")
+  try Data("# Loaded\n\nParagraph".utf8).write(to: file)
+  await controller.openDocument(file, previewMarkdown: true)
+  for _ in 0..<200 {
+    if !controller.model.documentLoading,
+      await controller.webHost.documentText() == "# Loaded\n\nParagraph"
+    {
+      break
+    }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(!controller.model.documentLoading)
+  #expect(controller.model.pendingDocumentSelectionID == nil)
+  #expect(controller.documents.url == file)
+
+  let missing = root.appending(path: "missing.md")
+  await controller.openDocument(missing, previewMarkdown: true)
+  #expect(!controller.model.documentLoading)
+  #expect(controller.model.pendingDocumentSelectionID == nil)
+}
