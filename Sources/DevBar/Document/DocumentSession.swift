@@ -521,7 +521,7 @@ final class DocumentSession {
     if entry.selected { resetCurrentDocument() }
   }
 
-  private func resetCurrentDocument() {
+  func resetCurrentDocument() {
     url = nil
     documentID = nil
     cacheID = UUID().uuidString

@@ -1200,6 +1200,57 @@ import Testing
   #expect(!controller.model.documentSplit)
 }
 
+@MainActor @Test func newMarkdownDraftOpensBlankEditorAndKeepsCurrentFile() async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let suite = "devbar.new-draft.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: webRoot, defaults: defaults,
+    startClipboardMonitoring: false)
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  let file = root.appending(path: "previous.md")
+  let text = "# Already saved"
+  try Data(text.utf8).write(to: file)
+  for _ in 0..<200 {
+    if await controller.webHost.documentSnapshot() != nil { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  await controller.openDocument(file, previewMarkdown: true)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == text { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  try #require(await controller.webHost.documentText() == text)
+
+  let create = try #require(controller.model.onNewDocument)
+  create()
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(await controller.webHost.documentText() == "")
+  #expect(controller.documents.url == nil)
+  #expect(controller.documents.documentID == nil)
+  #expect(controller.model.documentSplit)
+  #expect(controller.documents.recent == [file])
+  #expect(try String(contentsOf: file, encoding: .utf8) == text)
+  let editorVisible = try await controller.webHost.webView.evaluateJavaScript(
+    "!document.querySelector('#doc .source').hidden && document.activeElement?.classList.contains('cm-content')"
+  )
+  #expect(editorVisible as? Bool == true)
+}
+
 @MainActor @Test(arguments: ["preview", "split"])
 func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: String) async throws {
   _ = NSApplication.shared

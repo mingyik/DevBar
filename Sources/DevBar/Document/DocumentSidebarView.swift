@@ -35,6 +35,7 @@ struct DocumentSidebarView: View {
   var width: CGFloat = 240
   let documentDirty: Bool
   let onOpen: (DocumentSidebarEntry) -> Void
+  let onNew: () -> Void
   let onPick: () -> Void
   let onAction: (DocumentSidebarEntry, DocumentSidebarAction) -> Void
 
@@ -76,6 +77,14 @@ struct DocumentSidebarView: View {
 
   private var footerActions: some View {
     HStack(spacing: 8) {
+      Button(action: onNew) {
+        Image(systemName: "plus").devbarIconColor(scheme)
+          .font(.system(size: 13))
+          .frame(width: 24, height: 24)
+      }
+      .buttonStyle(DevBarToolbarIconButtonStyle(scheme: scheme))
+      .help(Strings.documentNew)
+      .accessibilityLabel(Strings.documentNew)
       Button(action: onPick) {
         Image(systemName: "folder").devbarIconColor(scheme)
           .font(.system(size: 13))

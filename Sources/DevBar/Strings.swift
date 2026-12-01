@@ -150,6 +150,7 @@ enum Strings {
   static let documentTrashPrompt = "原文件将移到废纸篓。"
   static let documentRecentSection = "最近打开"
   static let documentUntitled = "未命名文稿"
+  static let documentNew = "新建 Markdown"
   static let documentChooseFile = "选择文件"
   static let documentSavePanelTitle = "保存 Markdown 原文"
   static let documentSavePanelAction = "保存"

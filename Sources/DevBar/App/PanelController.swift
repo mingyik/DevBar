@@ -98,6 +98,9 @@ final class PanelController {
     model.onOpenDocumentDraft = { [weak self] id in
       Task { await self?.openDocumentDraft(id: id) }
     }
+    model.onNewDocument = { [weak self] in
+      Task { await self?.newDocumentDraft() }
+    }
     model.onDocumentSidebarAction = { [weak self] entry, action in
       Task { await self?.handleSidebarAction(entry, action) }
     }
@@ -900,11 +903,7 @@ final class PanelController {
       remaining = entries
     }
     let nextDisplay = remaining.isEmpty ? "preview" : display
-    model.documentDirty = false
-    model.documentDisplay = nextDisplay
-    documentPreviewCustomSize = nil
-    if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
-    webHost.resetDocument(display: nextDisplay)
+    resetDocumentPresentation(display: nextDisplay)
 
     for candidate in remaining {
       if let id = candidate.draftID {
@@ -922,11 +921,15 @@ final class PanelController {
       }
     }
 
-    if nextDisplay == "split" {
-      model.documentDisplay = "preview"
-      if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
-      webHost.resetDocument(display: "preview")
-    }
+    if nextDisplay == "split" { resetDocumentPresentation(display: "preview") }
+  }
+
+  private func resetDocumentPresentation(display: String) {
+    model.documentDirty = false
+    model.documentDisplay = display
+    documentPreviewCustomSize = nil
+    if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
+    webHost.resetDocument(display: display)
   }
 
   func importDroppedDocumentImage(_ url: URL) async -> Bool {
@@ -1037,6 +1040,19 @@ final class PanelController {
       webHost.importDocument(opened, display: opensInPreview ? "preview" : nil)
       reposition(animated: false)
     }
+  }
+
+  private func newDocumentDraft() async {
+    guard model.page == .doc, !sidebarActionInProgress, !documents.saveInProgress else { return }
+    openGeneration += 1
+    let generation = openGeneration
+    guard await confirmReplaceIfNeeded(generation: generation), generation == openGeneration,
+      await stashCurrentDocumentDraft(), generation == openGeneration, model.page == .doc,
+      !documents.saveInProgress
+    else { return }
+    documents.resetCurrentDocument()
+    model.toast = ""
+    resetDocumentPresentation(display: "split")
   }
 
   private func openDocumentDraft(id: String) async {

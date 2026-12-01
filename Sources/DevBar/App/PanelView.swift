@@ -67,6 +67,7 @@ struct PanelView: View {
             model.onOpenDocument?(url)
           }
         },
+        onNew: { model.onNewDocument?() },
         onPick: { model.onPickDocument?() },
         onAction: { model.onDocumentSidebarAction?($0, $1) }
       )
