@@ -42,11 +42,6 @@ struct DocumentDraft: Identifiable, Equatable {
     let name = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
     return name.isEmpty ? fileName : name
   }
-
-  var typeTag: String {
-    guard let fileName, !fileName.isEmpty else { return docMode == "mermaid" ? "MMD" : "MD" }
-    return documentTypeLabel(URL(fileURLWithPath: fileName).pathExtension)
-  }
 }
 
 private struct DraftMetadata: Codable {
@@ -416,33 +411,32 @@ final class DocumentSession {
     var seen = Set<String>()
     let currentID = documentID ?? cacheID
     func add(
-      _ url: URL?, _ draftID: String?, _ title: String, _ tag: String,
+      _ url: URL?, _ draftID: String?, _ title: String,
       _ status: DocumentSidebarEntry.Status, selected: Bool
     ) {
       let entry = DocumentSidebarEntry(
-        url: url, draftID: draftID, title: title,
-        typeTag: tag, status: status, selected: selected)
+        url: url, draftID: draftID, title: title, status: status, selected: selected)
       if seen.insert(entry.id).inserted { entries.append(entry) }
     }
     if let url {
       add(
         url, nil, url.deletingPathExtension().lastPathComponent,
-        documentTypeLabel(url.pathExtension), dirty ? .edited : .saved, selected: true)
+        dirty ? .edited : .saved, selected: true)
     } else if dirty || activeDraftName != nil {
       let name =
         activeDraftName.map { ($0 as NSString).deletingPathExtension } ?? Strings.documentUntitled
-      add(nil, currentID, name, "MD", .draft, selected: true)
+      add(nil, currentID, name, .draft, selected: true)
     }
     for draft in drafts {
       add(
-        draft.url, draft.id, draft.title, draft.typeTag, draft.url == nil ? .draft : .edited,
+        draft.url, draft.id, draft.title, draft.url == nil ? .draft : .edited,
         selected: false)
     }
     for entry in recentEntries {
       let target = entry.url
       add(
         target, nil, target.deletingPathExtension().lastPathComponent,
-        documentTypeLabel(target.pathExtension), .saved, selected: false)
+        .saved, selected: false)
     }
     return entries
   }
@@ -556,13 +550,5 @@ final class DocumentSession {
     panel.title = Strings.documentSavePanelTitle
     panel.prompt = Strings.documentSavePanelAction
     return panel.runModal() == .OK ? panel.url : nil
-  }
-}
-
-func documentTypeLabel(_ extensionName: String) -> String {
-  switch extensionName.lowercased() {
-  case "md", "markdown": "MD"
-  case "mmd", "mermaid": "MMD"
-  default: ""
   }
 }

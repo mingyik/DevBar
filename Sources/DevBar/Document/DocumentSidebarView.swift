@@ -17,7 +17,6 @@ struct DocumentSidebarEntry: Identifiable {
   let url: URL?
   let draftID: String?
   let title: String
-  let typeTag: String
   let status: Status
   let selected: Bool
 
@@ -135,7 +134,6 @@ private struct DocumentSidebarRow: View {
       } else {
         titleLabel
       }
-      DocumentTypeBadge(label: entry.typeTag, scheme: scheme)
     }
     .padding(.horizontal, 6)
     .frame(height: 32)
@@ -180,27 +178,5 @@ private struct DocumentSidebarRow: View {
   private func rename() {
     name = entry.title
     editing = true
-  }
-}
-
-private struct DocumentTypeBadge: View {
-  let label: String
-  let scheme: ColorScheme
-
-  var body: some View {
-    Text(label)
-      .font(.system(size: 9, weight: .medium))
-      .foregroundStyle(DesignTokens.textSecondary(scheme))
-      .padding(.horizontal, 5)
-      .padding(.vertical, 2)
-      .background {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-          .fill(DesignTokens.panelControl(scheme))
-      }
-      .overlay {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-          .strokeBorder(DesignTokens.lineBorder(scheme), lineWidth: DesignTokens.strokeHairline)
-      }
-      .fixedSize()
   }
 }
