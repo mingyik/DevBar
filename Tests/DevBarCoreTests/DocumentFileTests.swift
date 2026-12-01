@@ -52,13 +52,13 @@ import Testing
   #expect(DocumentFile.newline(of: "a\r\nb\n") == "\n")
 }
 
-@Test func recentDocumentsDeduplicateAndLimit() {
-  let urls = (1...4).map { URL(fileURLWithPath: "/tmp/\($0).md") }
+@Test func recentDocumentsDeduplicateWithoutTruncating() {
+  let urls = (1...20).map { URL(fileURLWithPath: "/tmp/\($0).md") }
   var list: [URL] = []
   for url in urls { list = RecentDocuments.adding(url, to: list) }
-  #expect(list == [urls[3], urls[2], urls[1]])
+  #expect(list == Array(urls.reversed()))
   list = RecentDocuments.adding(urls[1], to: list)
-  #expect(list == [urls[1], urls[3], urls[2]])
+  #expect(list == Array(urls.reversed()))
 }
 
 @Test func fileSignatureDetectsExternalChange() throws {

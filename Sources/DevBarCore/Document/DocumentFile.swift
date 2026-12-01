@@ -95,11 +95,9 @@ public struct FileSignature: Equatable, Sendable {
 }
 
 public enum RecentDocuments {
-  public static let limit = 3
   public static func adding(_ url: URL, to list: [URL]) -> [URL] {
     let target = url.standardizedFileURL
-    var result = [target]
-    result.append(contentsOf: list.filter { $0.standardizedFileURL != target })
-    return Array(result.prefix(limit))
+    guard !list.contains(where: { $0.standardizedFileURL == target }) else { return list }
+    return [target] + list
   }
 }

@@ -69,6 +69,7 @@ final class DocumentSession {
   private(set) var documentID: String?
   private(set) var recent: [URL]
   private(set) var drafts: [DocumentDraft] = []
+  private var standaloneDraftOrder: [String] = []
   private var signature: FileSignature?
   private var hadBOM = false
   private var newline = "\n"
@@ -100,15 +101,16 @@ final class DocumentSession {
     self.defaults = defaults
     let paths = defaults.stringArray(forKey: Self.recentKey) ?? []
     let supportedExtensions = Set(FileRoute.documentExtensions)
+    var seen = Set<URL>()
     var unique: [URL] = []
     for path in paths {
       let url = URL(fileURLWithPath: path).standardizedFileURL
       guard supportedExtensions.contains(url.pathExtension.lowercased()),
         FileManager.default.fileExists(atPath: url.path)
       else { continue }
-      if !unique.contains(url) { unique.append(url) }
+      if seen.insert(url).inserted { unique.append(url) }
     }
-    recent = Array(unique.prefix(RecentDocuments.limit))
+    recent = unique
     if recent.map(\.path) != paths {
       defaults.set(recent.map(\.path), forKey: Self.recentKey)
     }
@@ -154,6 +156,7 @@ final class DocumentSession {
       }
     }
     drafts = recovered.sorted { $0.1 > $1.1 }.map(\.0)
+    standaloneDraftOrder = drafts.map(\.id)
   }
 
   func cacheCurrentDraft(_ snapshot: [String: Any]) throws {
@@ -202,6 +205,7 @@ final class DocumentSession {
 
   func removeDraft(id: String) {
     drafts.removeAll { $0.id == id }
+    standaloneDraftOrder.removeAll { $0 == id }
     if cachesDrafts { try? FileManager.default.removeItem(at: cacheRoot.appending(path: id)) }
   }
 
@@ -296,6 +300,9 @@ final class DocumentSession {
       newline: newline)
     drafts.removeAll { $0.id == id }
     drafts.insert(draft, at: 0)
+    if draft.url == nil, !standaloneDraftOrder.contains(id) {
+      standaloneDraftOrder.insert(id, at: 0)
+    }
     return draft
   }
 
@@ -407,6 +414,7 @@ final class DocumentSession {
   }
 
   func sidebarEntries(dirty: Bool) -> [DocumentSidebarEntry] {
+    let visibleRecents = recentEntries
     var entries: [DocumentSidebarEntry] = []
     var seen = Set<String>()
     let currentID = documentID ?? cacheID
@@ -432,13 +440,19 @@ final class DocumentSession {
         draft.url, draft.id, draft.title, draft.url == nil ? .draft : .edited,
         selected: false)
     }
-    for entry in recentEntries {
+    for entry in visibleRecents {
       let target = entry.url
       add(
         target, nil, target.deletingPathExtension().lastPathComponent,
         .saved, selected: false)
     }
-    return entries
+    // Keep selection and dirty-state changes independent of list order.
+    var rows = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+    var order = standaloneDraftOrder
+    if url == nil, !order.contains(currentID) { order.insert(currentID, at: 0) }
+    order.append(contentsOf: visibleRecents.map { $0.url.path })
+    let ordered = order.compactMap { rows.removeValue(forKey: $0) }
+    return ordered + entries.filter { rows[$0.id] != nil }
   }
 
   func rename(_ entry: DocumentSidebarEntry, to proposedName: String) throws -> String {
@@ -500,7 +514,10 @@ final class DocumentSession {
       let folder = cacheRoot.appending(path: id)
       if manager.fileExists(atPath: folder.path) { try manager.removeItem(at: folder) }
     }
-    if let id = entry.draftID { drafts.removeAll { $0.id == id } }
+    if let id = entry.draftID {
+      drafts.removeAll { $0.id == id }
+      standaloneDraftOrder.removeAll { $0 == id }
+    }
     if entry.selected { resetCurrentDocument() }
   }
 
@@ -524,7 +541,9 @@ final class DocumentSession {
   }
 
   private func addRecent(_ url: URL) {
-    recent = RecentDocuments.adding(url, to: recent)
+    let updated = RecentDocuments.adding(url, to: recent)
+    guard updated != recent else { return }
+    recent = updated
     defaults.set(recent.map(\.path), forKey: Self.recentKey)
   }
 

@@ -64,14 +64,18 @@ import Testing
     }
     session.adopt(opened)
   }
-  #expect(session.recent == [urls[3], urls[2], urls[1]])
+  #expect(session.recent == [urls[3], urls[2], urls[1], urls[0]])
   #expect(defaults.stringArray(forKey: "recentDocumentPaths") == session.recent.map(\.path))
   guard case .success(let again) = await session.read(urls[1]) else {
     Issue.record("read failed")
     return
   }
   session.adopt(again)
-  #expect(session.recent == [urls[1], urls[3], urls[2]])
+  #expect(session.recent == [urls[3], urls[2], urls[1], urls[0]])
+  #expect(DocumentSession(defaults: defaults).recent == session.recent)
+  let entries = session.sidebarEntries(dirty: true)
+  #expect(entries.map(\.url) == session.recent)
+  #expect(entries.filter(\.selected).first?.url == urls[1])
 }
 
 @MainActor @Test func missingRecentDocumentsAreHiddenAndPruned() throws {
@@ -90,6 +94,29 @@ import Testing
   session.pruneMissingRecent()
   #expect(session.recent.isEmpty)
   #expect(defaults.stringArray(forKey: "recentDocumentPaths") == [])
+}
+
+@MainActor @Test func selectingAnExistingDraftKeepsItsSidebarPosition() throws {
+  let suite = "devbar.sidebar.order.\(UUID().uuidString)"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let session = DocumentSession(defaults: defaults)
+  let first = try #require(session.stashDraft(["text": "first"]))
+  let file = OpenedDocument(
+    id: UUID().uuidString, url: FileManager.default.temporaryDirectory.appending(path: "order.md"),
+    text: "", fileName: "order.md", mode: .markdown, hadBOM: false, newline: "\n")
+  session.adopt(file)
+  let activeFile = session.sidebarEntries(dirty: false).first { $0.selected }
+  try session.removeSidebarEntry(try #require(activeFile), trash: false)
+  let second = try #require(session.stashDraft(["text": "second"]))
+  session.adopt(file)
+
+  let order = session.sidebarEntries(dirty: false).compactMap(\.draftID)
+  #expect(order == [second.id, first.id])
+  #expect(session.activateDraft(id: first.id) != nil)
+  let entries = session.sidebarEntries(dirty: true)
+  #expect(entries.compactMap(\.draftID) == order)
+  #expect(entries.first { $0.selected }?.draftID == first.id)
 }
 
 @MainActor

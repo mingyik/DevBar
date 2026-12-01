@@ -1216,9 +1216,13 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
 
   let url = root.appending(path: "note.md")
   let next = root.appending(path: "next.md")
+  let previous = root.appending(path: "previous.md")
   try Data("# original".utf8).write(to: url)
   try Data("# next".utf8).write(to: next)
+  try Data("# previous".utf8).write(to: previous)
   controller.documents.adopt(try await controller.documents.read(next).get())
+  controller.documents.adopt(try await controller.documents.read(url).get())
+  controller.documents.adopt(try await controller.documents.read(previous).get())
   for _ in 0..<200 {
     if await controller.webHost.documentSnapshot() != nil { break }
     try await Task.sleep(for: .milliseconds(25))
@@ -1236,7 +1240,13 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   }
   try #require(controller.model.documentDisplay == display)
 
-  let entry = try #require(controller.documents.sidebarEntries(dirty: false).first)
+  let entries = controller.documents.sidebarEntries(dirty: false)
+  #expect(entries.map(\.url) == [previous, url, next])
+  func selectedEntry() throws -> DocumentSidebarEntry {
+    let selected = controller.documents.sidebarEntries(dirty: false).first(where: \.selected)
+    return try #require(selected)
+  }
+  let entry = try selectedEntry()
   controller.model.onDocumentSidebarAction?(entry, .remove)
   for _ in 0..<200 {
     if await controller.webHost.documentText() == "# next" { break }
@@ -1258,8 +1268,15 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   #expect(nextMode as? String == display)
   #expect(FileManager.default.fileExists(atPath: url.path))
 
-  let nextEntry = try #require(controller.documents.sidebarEntries(dirty: false).first)
+  let nextEntry = try selectedEntry()
   controller.model.onDocumentSidebarAction?(nextEntry, .remove)
+  for _ in 0..<200 {
+    if await controller.webHost.documentText() == "# previous" { break }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  try #require(await controller.webHost.documentText() == "# previous")
+  let previousEntry = try selectedEntry()
+  controller.model.onDocumentSidebarAction?(previousEntry, .remove)
   for _ in 0..<200 {
     if await controller.webHost.documentText() == "" { break }
     try await Task.sleep(for: .milliseconds(25))

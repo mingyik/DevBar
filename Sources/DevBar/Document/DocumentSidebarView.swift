@@ -57,7 +57,7 @@ struct DocumentSidebarView: View {
   }
 
   private func rows(_ entries: [DocumentSidebarEntry]) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
+    LazyVStack(alignment: .leading, spacing: 2) {
       ForEach(entries) { entry in
         DocumentSidebarRow(
           entry: entry, scheme: scheme,

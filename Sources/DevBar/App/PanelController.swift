@@ -827,6 +827,7 @@ final class PanelController {
 
   private func removeSidebarEntry(_ entry: DocumentSidebarEntry, destructive: Bool) async {
     let display = model.documentSplit ? "split" : "preview"
+    let order = entry.selected ? documents.sidebarEntries(dirty: model.documentDirty).map(\.id) : []
     var savedURL: URL?
     if destructive {
       let alert = NSAlert()
@@ -885,16 +886,26 @@ final class PanelController {
     do {
       try documents.removeSidebarEntry(entry, trash: destructive)
       if let savedURL { documents.removeRecent(savedURL) }
-      if entry.selected { await showSidebarSuccessor(afterRemoving: entry.id, display: display) }
+      if entry.selected {
+        await showSidebarSuccessor(afterRemoving: entry.id, in: order, display: display)
+      }
     } catch {
       model.toast = Strings.documentActionFailed
     }
   }
 
-  private func showSidebarSuccessor(afterRemoving id: String, display: String) async {
-    // The active document is the first sidebar entry. After removal the
-    // remaining entries are already in the order shown to the user.
-    let remaining = documents.sidebarEntries(dirty: false).filter { $0.id != id }
+  private func showSidebarSuccessor(afterRemoving id: String, in order: [String], display: String)
+    async
+  {
+    let entries = documents.sidebarEntries(dirty: false).filter { $0.id != id }
+    let remaining: [DocumentSidebarEntry]
+    if let index = order.firstIndex(of: id) {
+      let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+      let candidates = Array(order.dropFirst(index + 1)) + order.prefix(index).reversed()
+      remaining = candidates.compactMap { byID[$0] }
+    } else {
+      remaining = entries
+    }
     let nextDisplay = remaining.isEmpty ? "preview" : display
     model.documentDirty = false
     model.documentDisplay = nextDisplay
