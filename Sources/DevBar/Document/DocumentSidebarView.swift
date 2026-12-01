@@ -44,18 +44,8 @@ struct DocumentSidebarView: View {
     let entries = session.sidebarEntries(dirty: documentDirty)
     VStack(alignment: .leading, spacing: 0) {
       section(Strings.documentRecentSection)
-      rows(entries.filter { $0.status == .saved })
-      let unsaved = entries.filter { $0.status != .saved }
-      if !unsaved.isEmpty {
-        Rectangle()
-          .fill(DesignTokens.lineDivider(scheme))
-          .frame(height: 0.5)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 6)
-        section(Strings.documentUnsavedSection)
-        ScrollView { rows(unsaved) }
-      }
-      Spacer(minLength: 12)
+      ScrollView { rows(entries) }
+        .padding(.bottom, 12)
       footerActions
     }
     .padding(.horizontal, 10)
