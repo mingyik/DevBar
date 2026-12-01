@@ -1,6 +1,7 @@
 import AppKit
 import DevBarCore
 import KeyboardShortcuts
+import SwiftUI
 import Testing
 
 @testable import DevBar
@@ -101,6 +102,30 @@ struct ClipboardCardTests {
     #expect(card.image.size.width == DragCard.floatingMinWidth + 20)
     #expect(card.image.size.width <= DragCard.floatingMaxWidth + 20)
     #expect(card.image.size.height == DragCard.floatingHeight + 20)
+  }
+
+  @Test @MainActor func floatingCardCastsAnOutwardHaloOnlyInDarkMode() throws {
+    func raster(_ scheme: ColorScheme) throws -> NSBitmapImageRep {
+      let card = DragCardImage.make(
+        title: "", subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
+        scheme: scheme, glass: true
+      ).image
+      let tiff = try #require(card.tiffRepresentation)
+      return try #require(NSBitmapImageRep(data: tiff))
+    }
+
+    let dark = try raster(.dark)
+    let light = try raster(.light)
+    let dx = dark.pixelsWide / 220
+    let dy = dark.pixelsHigh / 104
+    for (x, y) in [(8, 52), (212, 52), (110, 8), (110, 96)] {
+      let darkPixel = try #require(dark.colorAt(x: x * dx, y: y * dy))
+      let lightPixel = try #require(light.colorAt(x: x * dx, y: y * dy))
+      #expect(darkPixel.alphaComponent > 0.02)
+      #expect(lightPixel.alphaComponent == 0)
+    }
+    let interior = try #require(dark.colorAt(x: 12 * dx, y: 52 * dy))
+    #expect(interior.alphaComponent == 0)
   }
 
   @Test @MainActor func floatingCardsKeepTheirHeightAndFitVisibleText() {

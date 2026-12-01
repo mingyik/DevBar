@@ -607,12 +607,23 @@ struct ClipboardDragView: NSViewRepresentable {
     image.lockFocus()
     let bounds = NSRect(x: pad, y: pad, width: width, height: cardHeight)
     let path = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
-    let shadow = NSShadow()
-    shadow.shadowOffset = NSSize(width: 0, height: -1)
-    shadow.shadowBlurRadius = 8
-    shadow.shadowColor = NSColor(DesignTokens.textPrimary(scheme)).withAlphaComponent(0.18)
-    shadow.set()
-    NSShadow().set()
+    if scheme == .dark {
+      NSGraphicsContext.saveGraphicsState()
+      let outside = NSBezierPath(rect: NSRect(origin: .zero, size: image.size))
+      outside.append(path)
+      outside.windingRule = .evenOdd
+      outside.addClip()
+
+      let white = NSColor(DesignTokens.textPrimary(scheme))
+      let shadow = NSShadow()
+      shadow.shadowOffset = .zero
+      shadow.shadowBlurRadius = 6
+      shadow.shadowColor = white.withAlphaComponent(0.30)
+      shadow.set()
+      white.setFill()
+      path.fill()
+      NSGraphicsContext.restoreGraphicsState()
+    }
     path.lineWidth = 0.5
     NSColor(DesignTokens.lineBorder(scheme)).setStroke()
     path.stroke()
