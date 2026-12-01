@@ -162,6 +162,23 @@ final class DevBarPanel: NSPanel {
 /// Shares the resize hit regions between cursor updates and mouse events.
 @MainActor
 final class PanelContentView: NSView {
+  private let bottomRightResizeCorner = PanelResizeCornerView()
+
+  func installResizeCorner() {
+    // The toolbar starts 22 points in from the panel's right and bottom edges.
+    let size: CGFloat = 22
+    bottomRightResizeCorner.frame = CGRect(
+      x: bounds.maxX - size, y: bounds.minY, width: size, height: size)
+    bottomRightResizeCorner.autoresizingMask = [.minXMargin, .maxYMargin]
+    addSubview(bottomRightResizeCorner, positioned: .above, relativeTo: nil)
+    updateResizeCursors()
+  }
+
+  func updateResizeCursors() {
+    bottomRightResizeCorner.isHidden = window?.styleMask.contains(.resizable) != true
+    window?.invalidateCursorRects(for: self)
+  }
+
   var resizeCursorRegions: [(rect: CGRect, position: NSCursor.FrameResizePosition)] {
     guard window?.styleMask.contains(.resizable) == true else { return [] }
     let corner = min(DesignTokens.radiusLarge, bounds.width / 2, bounds.height / 2)
@@ -170,22 +187,28 @@ final class PanelContentView: NSView {
     let inner = bounds.insetBy(dx: corner, dy: corner)
     let right = bounds.maxX - edge
     let top = bounds.maxY - edge
+    let lowerRight = bottomRightResizeCorner.frame
     // Extend the diagonal regions along the adjacent edges while keeping
     // the interior of the corner available to the toolbar.
     return [
       (CGRect(x: bounds.minX, y: inner.minY, width: edge, height: inner.height), .left),
-      (CGRect(x: right, y: inner.minY, width: edge, height: inner.height), .right),
-      (CGRect(x: inner.minX, y: bounds.minY, width: inner.width, height: edge), .bottom),
+      (
+        CGRect(x: right, y: lowerRight.maxY, width: edge, height: inner.maxY - lowerRight.maxY),
+        .right
+      ),
+      (
+        CGRect(x: inner.minX, y: bounds.minY, width: lowerRight.minX - inner.minX, height: edge),
+        .bottom
+      ),
       (CGRect(x: inner.minX, y: top, width: inner.width, height: edge), .top),
       (CGRect(x: bounds.minX, y: bounds.minY, width: corner, height: edge), .bottomLeft),
-      (CGRect(x: inner.maxX, y: bounds.minY, width: corner, height: edge), .bottomRight),
+      (lowerRight, .bottomRight),
       (CGRect(x: bounds.minX, y: top, width: corner, height: edge), .topLeft),
       (CGRect(x: inner.maxX, y: top, width: corner, height: edge), .topRight),
       (
         CGRect(x: bounds.minX, y: bounds.minY + edge, width: edge, height: corner - edge),
         .bottomLeft
       ),
-      (CGRect(x: right, y: bounds.minY + edge, width: edge, height: corner - edge), .bottomRight),
       (CGRect(x: bounds.minX, y: inner.maxY, width: edge, height: corner - edge), .topLeft),
       (CGRect(x: right, y: inner.maxY, width: edge, height: corner - edge), .topRight),
     ]
@@ -193,9 +216,30 @@ final class PanelContentView: NSView {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    for (rect, position) in resizeCursorRegions {
+    for (rect, position) in resizeCursorRegions where position != .bottomRight {
       addCursorRect(rect, cursor: .frameResize(position: position, directions: .all))
     }
+  }
+}
+
+/// Owns the corner cursor above the hosted content, including its WKWebView.
+private final class PanelResizeCornerView: NSView {
+  private var cursorTracking: NSTrackingArea?
+
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let cursorTracking { removeTrackingArea(cursorTracking) }
+    let area = NSTrackingArea(
+      rect: .zero, options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect],
+      owner: self, userInfo: nil)
+    addTrackingArea(area)
+    cursorTracking = area
+  }
+
+  override func cursorUpdate(with event: NSEvent) {
+    NSCursor.frameResize(position: .bottomRight, directions: .all).set()
   }
 }
 

@@ -864,6 +864,13 @@ import Testing
   #expect(resizePosition(x: bounds.midX, y: bounds.maxY - 1) == .top)
   #expect(resizePosition(x: bounds.maxX - 1, y: bounds.minY + 1) == .bottomRight)
   #expect(resizePosition(x: bounds.maxX - 5, y: bounds.minY + 12) == .bottomRight)
+  #expect(resizePosition(x: bounds.maxX - 17, y: bounds.minY + 17) == .bottomRight)
+  #expect(resizePosition(x: bounds.maxX - 22, y: bounds.minY + 24) == nil)
+  let cornerView = try #require(
+    chrome.hitTest(CGPoint(x: bounds.maxX - 17, y: bounds.minY + 17)))
+  #expect(cornerView.superview === chrome)
+  #expect(cornerView.frame.size == CGSize(width: 22, height: 22))
+  #expect(chrome.hitTest(CGPoint(x: bounds.maxX - 22, y: bounds.minY + 24)) !== cornerView)
   #expect(resizePosition(x: bounds.minX + 7, y: bounds.midY) == .left)
   #expect(resizePosition(x: bounds.midX, y: bounds.midY) == nil)
 
@@ -907,6 +914,7 @@ import Testing
   #expect(controller.model.documentDisplay == "split")
   #expect(!controller.panel.styleMask.contains(.resizable))
   #expect(chrome.resizeCursorRegions.isEmpty)
+  #expect(cornerView.isHidden)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
 
   let visible = try #require(controller.panel.screen?.visibleFrame)
@@ -952,7 +960,7 @@ import Testing
   #expect(panel.frame.height == beforeDrag.height)
 
   let beforeCorner = panel.frame
-  let corner = CGPoint(x: beforeCorner.maxX - 5, y: beforeCorner.minY + 12)
+  let corner = CGPoint(x: beforeCorner.maxX - 17, y: beforeCorner.minY + 17)
   let narrower = CGPoint(x: corner.x - 150, y: corner.y + 30)
   try sendMouse(.leftMouseDown, at: corner)
   try sendMouse(.leftMouseDragged, at: narrower)

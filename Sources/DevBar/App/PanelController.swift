@@ -248,8 +248,8 @@ final class PanelController {
     } else if wasResizable {
       panel.styleMask.remove(.resizable)
     }
-    if wasResizable != allowsPreviewResize, let contentView = panel.contentView {
-      panel.invalidateCursorRects(for: contentView)
+    if wasResizable != allowsPreviewResize {
+      (panel.contentView as? PanelContentView)?.updateResizeCursors()
     }
   }
 
@@ -590,6 +590,7 @@ final class PanelController {
     host.autoresizingMask = [.width, .height]
     host.frame = container.bounds
     container.addSubview(host)
+    container.installResizeCorner()
     panel.appearance = theme.appearance()
   }
 
