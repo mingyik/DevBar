@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import DevBarCore
 import SwiftUI
 
@@ -310,7 +311,7 @@ struct ClipboardDragView: NSViewRepresentable {
     if glass {
       return makeFloating(
         title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail,
-        swatch: swatch, scheme: scheme, footer: footer, multilineContent: multilineContent, tag: tag
+        swatch: swatch, scheme: scheme, multilineContent: multilineContent, tag: tag
       )
     }
     let displayTitle = DragCard.firstLine(title)
@@ -523,111 +524,83 @@ struct ClipboardDragView: NSViewRepresentable {
   }
 
   static func wrappedLines(
-    _ text: String, firstLineWidth: CGFloat, lineWidth: CGFloat, maxLines: Int, font: NSFont
+    _ text: String, firstLineWidth: CGFloat, lineWidth: CGFloat, font: NSFont
   ) -> [String] {
-    guard maxLines > 0 else { return [] }
-    let characters = Array(text.prefix(320))
-    var lines = [""]
-    var truncated = false
-    for (index, character) in characters.enumerated() {
-      if character == "\n" || character == "\r" || character == "\r\n" {
-        if lines.count < maxLines {
-          lines.append("")
-          continue
-        }
-        truncated = index + 1 < characters.count
-        break
-      }
-      let piece = String(character)
-      let current = lines[lines.count - 1]
-      let candidate = current + piece
-      let limit = lines.count == 1 ? firstLineWidth : lineWidth
-      if !current.isEmpty && textWidth(candidate, font: font) > limit {
-        if lines.count >= maxLines {
-          truncated = true
-          break
-        }
-        lines.append(piece)
-      } else {
-        lines[lines.count - 1] = candidate
-      }
+    let sample = DragCard.previewText(text).trimmingCharacters(in: .newlines)
+    let source = sample as NSString
+    let typesetter = CTTypesetterCreateWithAttributedString(
+      NSAttributedString(string: sample, attributes: [.font: font]))
+    var offset = 0
+    var lines: [String] = []
+    while offset < source.length && lines.count < 3 {
+      let width = lines.isEmpty ? firstLineWidth : lineWidth
+      let length = CTTypesetterSuggestLineBreak(typesetter, offset, width)
+      guard length > 0 else { break }
+      let line = source.substring(with: NSRange(location: offset, length: length))
+      lines.append(String(line.reversed().drop(while: \.isWhitespace).reversed()))
+      offset += length
     }
-    while lines.count > 1 && lines.last?.isEmpty == true {
-      lines.removeLast()
-    }
-    if truncated, !lines.isEmpty {
-      let lastIndex = lines.count - 1
-      let limit = lastIndex == 0 ? firstLineWidth : lineWidth
-      while !lines[lastIndex].isEmpty && textWidth(lines[lastIndex] + "…", font: font) > limit {
-        lines[lastIndex].removeLast()
+    if offset < source.length, var last = lines.popLast() {
+      let width = lines.isEmpty ? firstLineWidth : lineWidth
+      while !last.isEmpty && textWidth(last + "…", font: font) > width {
+        last.removeLast()
       }
-      lines[lastIndex] += "…"
+      lines.append(last + "…")
     }
     return lines
   }
 
   private static func makeFloating(
     title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
-    scheme: ColorScheme, footer: String?, multilineContent: Bool, tag: String?
+    scheme: ColorScheme, multilineContent: Bool, tag: String?
   ) -> (image: NSImage, hotspot: NSPoint) {
     let horizontalPad: CGFloat = 14
-    let verticalPad: CGFloat = 12
     let cornerRadius: CGFloat = 12
     let isImageCard = thumbnail != nil && fileCount == 0
-    let displayTitle = DragCard.firstLine(title)
+    let displayTitle =
+      fileCount == 1
+      ? String(title.prefix(while: { !$0.isNewline })) : DragCard.firstLine(title)
     let displaySubtitle = DragCard.firstLine(subtitle)
-    let tagWidth = tag.map { tagSize($0) } ?? 0
+    let visibleTag = fileCount > 0 || swatch != nil || tag == "TXT" ? nil : tag
+    let tagWidth = visibleTag.map { tagSize($0) } ?? 0
     let topRightReserve: CGFloat = tagWidth > 0 ? tagWidth + 8 : 0
     let leadingReserve: CGFloat =
-      swatch != nil ? 26 : (isImageCard ? 72 : (thumbnail != nil ? 52 : 0))
+      swatch != nil ? 26 : (isImageCard ? 72 : (thumbnail != nil ? 40 : 0))
+    let maxTextWidth = DragCard.floatingMaxWidth - horizontalPad * 2 - leadingReserve
+    let wrapsText = multilineContent && swatch == nil && visibleTag != "URL"
 
     let bodyFont = NSFont.systemFont(ofSize: 12.5)
     let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     let subtitleFont = NSFont.systemFont(ofSize: 11.5)
-    let footerFont = NSFont.systemFont(ofSize: 11)
-
-    let desiredWidth: CGFloat
-    if multilineContent {
-      let sampleLines = title.split(
-        omittingEmptySubsequences: false, whereSeparator: \.isNewline
-      ).prefix(4)
-      let widest =
-        sampleLines.enumerated().map { index, segment -> CGFloat in
-          let measured = textWidth(String(segment.prefix(80)), font: bodyFont)
-          return measured + (index == 0 ? topRightReserve : 0)
-        }.max() ?? 0
-      let footerMeasured = footer.map { textWidth($0, font: footerFont) } ?? 0
-      desiredWidth = horizontalPad * 2 + leadingReserve + max(widest, footerMeasured)
-    } else {
-      let titleMeasured = textWidth(displayTitle, font: titleFont) + topRightReserve
-      let subtitleMeasured = textWidth(displaySubtitle, font: subtitleFont)
-      desiredWidth = horizontalPad * 2 + leadingReserve + max(titleMeasured, subtitleMeasured)
-    }
-    let width = min(
-      DragCard.floatingMaxWidth, max(DragCard.floatingMinWidth, desiredWidth.rounded(.up)))
-    let fullTextWidth = max(1, width - horizontalPad * 2 - leadingReserve)
-    let firstLineWidth = max(1, fullTextWidth - topRightReserve)
-    let hasFooter = footer?.isEmpty == false
+    let swatchFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let singleLineFont = swatch == nil ? titleFont : swatchFont
 
     let lines =
-      multilineContent
+      wrapsText
       ? wrappedLines(
-        title, firstLineWidth: firstLineWidth, lineWidth: fullTextWidth, maxLines: 4,
+        title, firstLineWidth: maxTextWidth - topRightReserve, lineWidth: maxTextWidth,
         font: bodyFont)
       : []
-    let lineHeight: CGFloat = 17
-    let cardHeight: CGFloat
-    if multilineContent {
-      let bodyHeight = CGFloat(max(1, lines.count)) * lineHeight
-      let footerBlock: CGFloat = hasFooter ? 18 : 0
-      cardHeight = min(
-        DragCard.floatingMaxHeight,
-        max(DragCard.floatingCompactHeight, verticalPad * 2 + bodyHeight + footerBlock))
-    } else if isImageCard {
-      cardHeight = DragCard.floatingImageHeight
+    let desiredTextWidth: CGFloat
+    if wrapsText {
+      desiredTextWidth =
+        lines.enumerated().map { index, line in
+          textWidth(line, font: bodyFont) + (index == 0 ? topRightReserve : 0)
+        }.max() ?? topRightReserve
     } else {
-      cardHeight = DragCard.floatingCompactHeight
+      desiredTextWidth = max(
+        textWidth(displayTitle, font: singleLineFont) + topRightReserve,
+        textWidth(displaySubtitle, font: subtitleFont))
     }
+    let width = min(
+      DragCard.floatingMaxWidth,
+      max(
+        DragCard.floatingMinWidth,
+        (horizontalPad * 2 + leadingReserve + desiredTextWidth).rounded(.up)))
+    let fullTextWidth = width - horizontalPad * 2 - leadingReserve
+    let firstLineWidth = fullTextWidth - topRightReserve
+    let lineHeight: CGFloat = 17
+    let cardHeight = DragCard.floatingHeight
 
     let pad: CGFloat = 10
     let image = NSImage(size: NSSize(width: width + pad * 2, height: cardHeight + pad * 2))
@@ -646,11 +619,7 @@ struct ClipboardDragView: NSViewRepresentable {
 
     var textX = bounds.minX + horizontalPad
     if let swatch {
-      let chipY =
-        multilineContent
-        ? bounds.maxY - verticalPad - 17
-        : bounds.midY - 9
-      let chip = NSRect(x: textX, y: chipY, width: 18, height: 18)
+      let chip = NSRect(x: textX, y: bounds.midY - 9, width: 18, height: 18)
       swatch.setFill()
       let chipPath = NSBezierPath(roundedRect: chip, xRadius: 5, yRadius: 5)
       chipPath.fill()
@@ -664,7 +633,9 @@ struct ClipboardDragView: NSViewRepresentable {
       let clip = NSBezierPath(roundedRect: slot, xRadius: 8, yRadius: 8)
       NSGraphicsContext.saveGraphicsState()
       clip.addClip()
-      let imageFrame = DragCard.imageFillFrame(size: thumbnail.size, in: slot)
+      NSColor(DesignTokens.panelControl(scheme)).setFill()
+      clip.fill()
+      let imageFrame = DragCard.imageFitFrame(size: thumbnail.size, in: slot)
       thumbnail.draw(in: imageFrame, from: .zero, operation: .sourceOver, fraction: 1)
       NSGraphicsContext.restoreGraphicsState()
       NSColor(DesignTokens.lineBorder(scheme)).setStroke()
@@ -673,24 +644,21 @@ struct ClipboardDragView: NSViewRepresentable {
       textX += 72
     } else if let thumbnail {
       let layers = min(max(fileCount, 1), 3)
-      let side: CGFloat = layers > 1 ? 34 : 40
+      let side: CGFloat = layers > 1 ? 28 : 32
       for layer in (0..<layers).reversed() {
         let shift = CGFloat(layer) * 3
         let slot = NSRect(
-          x: textX + shift, y: bounds.midY - 20 + (40 - side) - shift, width: side, height: side)
-        NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: slot, xRadius: 7, yRadius: 7).addClip()
+          x: textX + shift, y: bounds.midY - side / 2 - shift / 2, width: side, height: side)
         thumbnail.draw(
           in: slot, from: .zero, operation: .sourceOver, fraction: layer == 0 ? 1 : 0.45)
-        NSGraphicsContext.restoreGraphicsState()
       }
-      textX += 52
+      textX += 40
     }
 
     let primary = NSColor(DesignTokens.textPrimary(scheme))
     let tertiary = NSColor(DesignTokens.textTertiary(scheme))
-    if multilineContent {
-      let topLineY = bounds.maxY - verticalPad - 16
+    if wrapsText {
+      let topLineY = bounds.midY + CGFloat(lines.count - 1) * lineHeight / 2 - 8
       for (index, line) in lines.enumerated() {
         let lineWidth = index == 0 ? firstLineWidth : fullTextWidth
         draw(
@@ -699,27 +667,21 @@ struct ClipboardDragView: NSViewRepresentable {
             x: textX, y: topLineY - CGFloat(index) * lineHeight, width: lineWidth, height: 16),
           font: bodyFont, color: primary, lineBreak: .byClipping)
       }
-      if let footer, hasFooter {
-        draw(
-          footer,
-          in: NSRect(x: textX, y: bounds.minY + verticalPad - 1, width: fullTextWidth, height: 14),
-          font: footerFont, color: tertiary, lineBreak: .byTruncatingTail, align: .right)
-      }
     } else {
-      let titleWidth = max(0, fullTextWidth - topRightReserve)
+      let titleBreak: NSLineBreakMode = fileCount == 1 ? .byTruncatingMiddle : .byTruncatingTail
       if displaySubtitle.isEmpty {
         if !displayTitle.isEmpty {
           draw(
             displayTitle,
-            in: NSRect(x: textX, y: bounds.midY - 9, width: titleWidth, height: 18),
-            font: titleFont, color: primary, lineBreak: .byTruncatingTail)
+            in: NSRect(x: textX, y: bounds.midY - 9, width: firstLineWidth, height: 18),
+            font: singleLineFont, color: primary, lineBreak: titleBreak)
         }
       } else {
         if !displayTitle.isEmpty {
           draw(
             displayTitle,
-            in: NSRect(x: textX, y: bounds.midY + 2, width: titleWidth, height: 18),
-            font: titleFont, color: primary, lineBreak: .byTruncatingTail)
+            in: NSRect(x: textX, y: bounds.midY + 2, width: firstLineWidth, height: 18),
+            font: singleLineFont, color: primary, lineBreak: titleBreak)
         }
         draw(
           displaySubtitle,
@@ -728,16 +690,9 @@ struct ClipboardDragView: NSViewRepresentable {
       }
     }
 
-    if let tag, tagWidth > 0 {
-      let tagMidY: CGFloat
-      if multilineContent {
-        tagMidY = bounds.maxY - verticalPad - 8
-      } else if !displaySubtitle.isEmpty {
-        tagMidY = bounds.midY + 10
-      } else {
-        tagMidY = bounds.midY
-      }
-      drawTag(tag, x: bounds.maxX - horizontalPad - tagWidth, midY: tagMidY, scheme: scheme)
+    if let visibleTag, tagWidth > 0 {
+      let tagMidY = displaySubtitle.isEmpty ? bounds.midY : bounds.midY + 9
+      drawTag(visibleTag, x: bounds.maxX - horizontalPad - tagWidth, midY: tagMidY, scheme: scheme)
     }
 
     image.unlockFocus()

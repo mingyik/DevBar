@@ -100,27 +100,52 @@ struct ClipboardCardTests {
       swatch: nil, scheme: .light, glass: true)
     #expect(card.image.size.width == DragCard.floatingMinWidth + 20)
     #expect(card.image.size.width <= DragCard.floatingMaxWidth + 20)
-    #expect(card.image.size.height == DragCard.floatingImageHeight + 20)
+    #expect(card.image.size.height == DragCard.floatingHeight + 20)
   }
 
-  @Test @MainActor func floatingMultilineCardGrowsUpToFourLinesAndStaysWithinBounds() {
-    let shortCard = DragCardImage.make(
-      title: "短文本", subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
-      scheme: .light, glass: true, footer: "3 字符", multilineContent: true, tag: "TEXT")
-    let tallCard = DragCardImage.make(
-      title: [
-        "第一行：这是一段比较长的多行剪贴板文本内容",
-        "第二行：用于验证悬浮卡片自适应高度",
-        "第三行：最多显示四行并保持舒适行距",
-        "第四行：超过四行会在末尾自动省略",
-        "第五行：这一行应当被截断",
-      ].joined(separator: "\n"),
-      subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
-      scheme: .dark, glass: true, footer: "88 字符", multilineContent: true, tag: "TEXT")
-    #expect(shortCard.image.size.height == DragCard.floatingCompactHeight + 20)
-    #expect(tallCard.image.size.height > shortCard.image.size.height)
-    #expect(tallCard.image.size.height <= DragCard.floatingMaxHeight + 20)
-    #expect(tallCard.image.size.width <= DragCard.floatingMaxWidth + 20)
+  @Test @MainActor func floatingCardsKeepTheirHeightAndFitVisibleText() {
+    func card(_ title: String, multiline: Bool = true, glass: Bool = true) -> NSSize {
+      DragCardImage.make(
+        title: title, subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
+        scheme: .light, glass: glass, multilineContent: multiline
+      ).image.size
+    }
+
+    #expect(card("好的") == NSSize(width: 220, height: 104))
+    #expect(
+      card("短行\n也很短\n第三行\n" + String(repeating: "W", count: 100))
+        == NSSize(width: 220, height: 104))
+    let body = card(
+      "Before the next release, check the Markdown\npreview, tab bar and keyboard shortcuts in both\nthemes, then verify the floating card…"
+    )
+    #expect(body.width > 220)
+    #expect(body.width < 340)
+    #expect(body.height == 104)
+    #expect(card("好的", glass: false).height == 76)
+  }
+
+  @Test @MainActor func floatingTextWrapsAtWordsAndTruncatesOnThirdLine() {
+    let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+    let lines = DragCardImage.wrappedLines(
+      "one two three four five extra fourth line", firstLineWidth: 52, lineWidth: 52,
+      font: font)
+    #expect(lines == ["one", "two", "three…"])
+  }
+
+  @Test @MainActor func floatingFileCardCanExpandForANameOrItsDirectory() {
+    func fileCard(title: String, subtitle: String) -> NSSize {
+      DragCardImage.make(
+        title: title, subtitle: subtitle, fileCount: 1,
+        thumbnail: NSImage(size: NSSize(width: 32, height: 32)),
+        swatch: nil, scheme: .dark, glass: true, tag: "MD"
+      ).image.size
+    }
+
+    #expect(fileCard(title: "短.md", subtitle: "docs") == NSSize(width: 220, height: 104))
+    #expect(
+      fileCard(title: String(repeating: "W", count: 40) + ".md", subtitle: "docs")
+        == NSSize(width: 340, height: 104))
+    #expect(fileCard(title: "短.md", subtitle: "Project Documentation / Release Notes").width > 220)
   }
 
   @Test @MainActor func floatingTextPreviewUsesAtMostTwoLines() {

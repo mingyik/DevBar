@@ -115,14 +115,15 @@ import SwiftUI
   func show(index: Int, count: Int, content: ClipCardContent, boundary: Bool, target: pid_t? = nil)
   {
     show(
-      index: index, count: count, title: content.title, subtitle: content.subtitle,
+      index: index, count: count, title: content.title,
+      subtitle: content.floatingSubtitle ?? content.subtitle,
       thumbnail: content.icon, swatch: content.swatch, fileCount: content.stack,
-      boundary: boundary, footer: content.note, multilineContent: content.multiline,
+      boundary: boundary, multilineContent: content.multiline,
       tag: content.tag, target: target)
   }
   func show(
     index: Int, count: Int, title: String, subtitle: String, thumbnail: NSImage?, swatch: NSColor?,
-    fileCount: Int, boundary: Bool, footer: String? = nil, multilineContent: Bool = false,
+    fileCount: Int, boundary: Bool, multilineContent: Bool = false,
     tag: String? = nil, target: pid_t? = nil
   ) {
     let started = ContinuousClock.now
@@ -137,7 +138,7 @@ import SwiftUI
     }
     let image = DragCardImage.make(
       title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail, swatch: swatch,
-      scheme: theme.effective, glass: true, footer: footer,
+      scheme: theme.effective, glass: true,
       multilineContent: multilineContent, tag: tag
     ).image
     install(image)

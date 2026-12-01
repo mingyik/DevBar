@@ -5,11 +5,9 @@ public enum DragCard: Sendable {
   public static let height: CGFloat = 56
   public static let minWidth: CGFloat = 160
   public static let maxWidth: CGFloat = 260
-  public static let floatingMinWidth: CGFloat = 220
+  public static let floatingMinWidth: CGFloat = 200
   public static let floatingMaxWidth: CGFloat = 320
-  public static let floatingCompactHeight: CGFloat = 64
-  public static let floatingImageHeight: CGFloat = 84
-  public static let floatingMaxHeight: CGFloat = 112
+  public static let floatingHeight: CGFloat = 84
 
   /// Preserve the image ratio while filling the slot; callers clip to its bounds.
   public static func imageFillFrame(size: CGSize, in slot: CGRect) -> CGRect {
@@ -17,6 +15,18 @@ public enum DragCard: Sendable {
       size.width > 0, size.height > 0, slot.width > 0, slot.height > 0
     else { return .zero }
     let scale = max(slot.width / size.width, slot.height / size.height)
+    let width = size.width * scale
+    let height = size.height * scale
+    return CGRect(
+      x: slot.midX - width / 2, y: slot.midY - height / 2, width: width, height: height)
+  }
+
+  /// Keep the entire thumbnail visible in the slot.
+  public static func imageFitFrame(size: CGSize, in slot: CGRect) -> CGRect {
+    guard size.width.isFinite, size.height.isFinite,
+      size.width > 0, size.height > 0, slot.width > 0, slot.height > 0
+    else { return .zero }
+    let scale = min(slot.width / size.width, slot.height / size.height)
     let width = size.width * scale
     let height = size.height * scale
     return CGRect(

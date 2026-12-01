@@ -13,6 +13,16 @@ import Testing
   #expect(DragCard.imageFillFrame(size: .zero, in: slot) == .zero)
 }
 
+@Test func floatingThumbnailFitsWideAndTallImagesInTheirEntirety() {
+  let slot = CGRect(x: 12, y: 8, width: 60, height: 60)
+  #expect(
+    DragCard.imageFitFrame(size: CGSize(width: 100, height: 500), in: slot)
+      == CGRect(x: 36, y: 8, width: 12, height: 60))
+  #expect(
+    DragCard.imageFitFrame(size: CGSize(width: 500, height: 100), in: slot)
+      == CGRect(x: 12, y: 32, width: 60, height: 12))
+}
+
 @Test func dragCardClampsWidthAndKeepsHeight() {
   #expect(DragCard.height == 56)
   #expect(DragCard.width(title: "a", hasThumb: false) == 160)

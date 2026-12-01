@@ -13,6 +13,7 @@ struct ClipCardContent {
   var tag = ""
   var multiline = false
   var note: String?
+  var floatingSubtitle: String?
 
   @MainActor static func make(
     item: ClipItem, payloads: [ClipboardPayload], thumbnail: NSImage?
@@ -52,6 +53,10 @@ struct ClipCardContent {
       content.icon = urls.first.map(icon(for:))
       if urls.count == 1, let url = urls.first {
         content.title = names[0]
+        let directory = url.deletingLastPathComponent()
+        content.floatingSubtitle =
+          directory.path == "/"
+          ? "/" : directory.pathComponents.filter { $0 != "/" }.suffix(2).joined(separator: " / ")
         content.subtitle =
           (url.deletingLastPathComponent().path as NSString)
           .abbreviatingWithTildeInPath
@@ -61,6 +66,7 @@ struct ClipCardContent {
         }
         content.title = images ? "\(urls.count) 张图片" : "\(urls.count) 个文件"
         content.subtitle = names.prefix(3).joined(separator: "、")
+        content.floatingSubtitle = names.first.map(Strings.clipboardMoreFiles)
       }
     }
     return content

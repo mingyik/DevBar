@@ -65,6 +65,7 @@ enum Strings {
   static func minutesAgo(_ minutes: Int) -> String { "\(minutes) 分钟前" }
   static func hoursAgo(_ hours: Int) -> String { "\(hours) 小时前" }
   static let clipboardImage = "图片"
+  static func clipboardMoreFiles(_ firstName: String) -> String { "\(firstName) 等" }
   static let clipboardRichText = "富文本"
   static let clipboardEmpty = "复制点什么，这里会出现"
   static func clipboardEmptyShortcut(_ shortcut: String) -> String { "\(shortcut) 快速切换历史" }
