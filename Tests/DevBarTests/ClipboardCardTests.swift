@@ -168,6 +168,28 @@ struct ClipboardCardTests {
     #expect(frame.height == 124)
   }
 
+  @Test @MainActor func floatingCardDrawsThemedDogAboveTheThumbnail() throws {
+    for scheme in [ColorScheme.light, .dark] {
+      let image = DragCardImage.floatingChrome(scheme: scheme)
+      let tiff = try #require(image.tiffRepresentation)
+      let bitmap = try #require(NSBitmapImageRep(data: tiff))
+      let scale = bitmap.pixelsWide / Int(image.size.width)
+
+      for (x, y) in [(36, 9), (68, 24), (52, 35)] {
+        let pixel = try #require(bitmap.colorAt(x: x * scale, y: y * scale))
+        let color = try #require(pixel.usingColorSpace(.sRGB))
+        #expect(color.alphaComponent > 0.9)
+        if scheme == .light {
+          #expect(color.redComponent < 0.3)
+        } else {
+          #expect(color.redComponent > 0.75)
+        }
+      }
+      let belowPaw = try #require(bitmap.colorAt(x: 52 * scale, y: 42 * scale))
+      #expect(belowPaw.alphaComponent == 0)
+    }
+  }
+
   @Test @MainActor func floatingCardCastsAnOutwardHaloOnlyInDarkMode() throws {
     func raster(_ scheme: ColorScheme) throws -> NSBitmapImageRep {
       let card = DragCardImage.floatingChrome(scheme: scheme)
