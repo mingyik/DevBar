@@ -5,8 +5,7 @@ public enum DragCard: Sendable {
   public static let height: CGFloat = 56
   public static let minWidth: CGFloat = 160
   public static let maxWidth: CGFloat = 260
-  public static let floatingMinWidth: CGFloat = 200
-  public static let floatingMaxWidth: CGFloat = 320
+  public static let floatingWidth: CGFloat = 280
   public static let floatingHeight: CGFloat = 84
 
   /// Preserve the image ratio while filling the slot; callers clip to its bounds.

@@ -2,22 +2,11 @@ import AppKit
 import SwiftUI
 
 @MainActor final class ClipboardCard {
-  enum VerticalEdge: Equatable {
-    case bottom
-    case top
-  }
-
-  struct LockedAnchor: Equatable {
-    let centerX: CGFloat
-    let edgeY: CGFloat
-    let edge: VerticalEdge
-    let visible: NSRect
-  }
-
   /// 每次展示后的停留时间；切换条目会重新计时。
   private static let visibleDuration = Duration.milliseconds(2000)
   let panel = NSPanel(
-    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    contentRect: DragCardImage.floatingFrame, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered,
     defer: false)
   let temporaryKeys = ClipboardTemporaryKeys()
   var onMove: ((Bool) -> Void)?
@@ -26,17 +15,19 @@ import SwiftUI
   private let theme: ThemeManager
   private var pointer: NSPoint?
   private var caret: NSRect?
-  private var lockedAnchor: LockedAnchor?
+  private var needsPointerPosition = false
+  private let chromeView = NSImageView(frame: DragCardImage.floatingFrame)
+  private let contentImageView = NSImageView(frame: DragCardImage.floatingFrame)
+  private var chromeAppearance: (scheme: ColorScheme, increaseContrast: Bool)?
   private var locationTask: Task<Void, Never>?
   private var locationGeneration = 0
   private var locationTarget: pid_t?
   private var clickMonitor: Any?
   private let focusedProcess: () -> pid_t?
   private let caretBounds: (pid_t) async -> CGRect?
-  private let reduceMotion: () -> Bool
   private let mouseLocation: () -> NSPoint
   private var dismissal: Task<Void, Never>?
-  private var shakeTask: Task<Void, Never>?
+  private var boundaryFeedback: Task<Void, Never>?
   private(set) var isAuthorizationNoticeVisible = false
   private(set) var lastShowMilliseconds = 0.0
   init(
@@ -49,15 +40,11 @@ import SwiftUI
         ClipboardCaretLocator.bounds(for: target)
       }.value
     },
-    reduceMotion: @escaping () -> Bool = {
-      NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    },
     mouseLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }
   ) {
     self.theme = theme
     self.focusedProcess = focusedProcess
     self.caretBounds = caretBounds
-    self.reduceMotion = reduceMotion
     self.mouseLocation = mouseLocation
     panel.level = .popUpMenu
     panel.hidesOnDeactivate = false
@@ -66,6 +53,7 @@ import SwiftUI
     panel.backgroundColor = .clear
     panel.isOpaque = false
     panel.hasShadow = false
+    installSurface()
     temporaryKeys.onKey = { [weak self] key in
       if key == 36 || key == 76 {
         self?.dismiss(notifying: false)
@@ -104,14 +92,6 @@ import SwiftUI
     }
     return frame(pointer: pointer, size: size, visible: visible)
   }
-  static func anchoredFrame(anchor: LockedAnchor, size: NSSize) -> NSRect {
-    let x = min(
-      max(anchor.centerX - size.width / 2, anchor.visible.minX),
-      anchor.visible.maxX - size.width)
-    let rawY = anchor.edge == .bottom ? anchor.edgeY : anchor.edgeY - size.height
-    let y = min(max(rawY, anchor.visible.minY), anchor.visible.maxY - size.height)
-    return NSRect(x: x, y: y, width: size.width, height: size.height)
-  }
   func show(index: Int, count: Int, content: ClipCardContent, boundary: Bool, target: pid_t? = nil)
   {
     show(
@@ -128,31 +108,29 @@ import SwiftUI
   ) {
     let started = ContinuousClock.now
     dismissal?.cancel()
-    shakeTask?.cancel()
+    boundaryFeedback?.cancel()
+    let first = !panel.isVisible || isAuthorizationNoticeVisible
     isAuthorizationNoticeVisible = false
-    let first = !panel.isVisible
     if first {
       pointer = mouseLocation()
       caret = nil
-      lockedAnchor = nil
+      positionCard()
     }
-    let image = DragCardImage.make(
+    renderContent(
       title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail, swatch: swatch,
-      scheme: theme.effective, glass: true,
-      multilineContent: multilineContent, tag: tag
-    ).image
-    install(image)
-    positionCard(size: image.size)
+      multilineContent: multilineContent, tag: tag)
     if first && !temporaryKeys.register() {
       dismiss()
       return
     }
     panel.alphaValue = 1
-    panel.orderFrontRegardless()
-    if first { trackLocation(target: target) }
+    if first {
+      panel.orderFrontRegardless()
+      trackLocation(target: target)
+    }
     let elapsed = started.duration(to: .now).components
     lastShowMilliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
-    if boundary { shake() }
+    if boundary { flashBoundary() }
     dismissal = Task { [weak self] in
       try? await Task.sleep(for: Self.visibleDuration)
       guard !Task.isCancelled, let self else { return }
@@ -167,50 +145,25 @@ import SwiftUI
     }
   }
 
-  private func positionCard(size requestedSize: NSSize? = nil, forceRelocate: Bool = false) {
-    let size = requestedSize ?? panel.frame.size
-    if !forceRelocate, let lockedAnchor {
-      panel.setFrame(Self.anchoredFrame(anchor: lockedAnchor, size: size), display: true)
-      return
-    }
+  private func positionCard() {
+    needsPointerPosition = false
+    let size = panel.frame.size
     let anchor = pointer ?? mouseLocation()
+    let targetFrame: NSRect
     if let caret,
       let screen = NSScreen.screens.first(where: {
         $0.frame.contains(NSPoint(x: caret.midX, y: caret.midY))
       })
     {
-      let visible = screen.visibleFrame
-      let targetFrame = Self.caretFrame(caret: caret, size: size, visible: visible)
-      let edge: VerticalEdge =
-        targetFrame.minY >= caret.maxY && targetFrame.maxY < visible.maxY - 1 ? .bottom : .top
-      lockedAnchor = LockedAnchor(
-        centerX: targetFrame.midX,
-        edgeY: edge == .bottom ? targetFrame.minY : targetFrame.maxY,
-        edge: edge,
-        visible: visible)
-      panel.setFrame(targetFrame, display: true)
+      targetFrame = Self.caretFrame(caret: caret, size: size, visible: screen.visibleFrame)
     } else if let screen = NSScreen.screens.first(where: { $0.frame.contains(anchor) }) {
-      let visible = screen.visibleFrame
-      let targetFrame = Self.frame(pointer: anchor, size: size, visible: visible)
-      let edge: VerticalEdge =
-        targetFrame.minY >= anchor.y && targetFrame.maxY < visible.maxY - 1 ? .bottom : .top
-      lockedAnchor = LockedAnchor(
-        centerX: targetFrame.midX,
-        edgeY: edge == .bottom ? targetFrame.minY : targetFrame.maxY,
-        edge: edge,
-        visible: visible)
-      panel.setFrame(targetFrame, display: true)
+      targetFrame = Self.frame(pointer: anchor, size: size, visible: screen.visibleFrame)
     } else if let screen = NSScreen.main ?? NSScreen.screens.first {
-      let visible = screen.visibleFrame
-      let targetFrame = Self.fallbackFrame(pointer: anchor, size: size, visible: visible)
-      let edge: VerticalEdge = targetFrame.maxY >= visible.maxY - 1 ? .top : .bottom
-      lockedAnchor = LockedAnchor(
-        centerX: targetFrame.midX,
-        edgeY: edge == .bottom ? targetFrame.minY : targetFrame.maxY,
-        edge: edge,
-        visible: visible)
-      panel.setFrame(targetFrame, display: true)
+      targetFrame = Self.fallbackFrame(pointer: anchor, size: size, visible: screen.visibleFrame)
+    } else {
+      return
     }
+    if panel.frame.origin != targetFrame.origin { panel.setFrameOrigin(targetFrame.origin) }
   }
 
   private func trackLocation(target: pid_t?) {
@@ -224,7 +177,7 @@ import SwiftUI
       Task { @MainActor in
         guard let self, self.panel.isVisible, !self.isAuthorizationNoticeVisible else { return }
         self.pointer = NSEvent.mouseLocation
-        self.lockedAnchor = nil
+        self.needsPointerPosition = true
       }
     }
     locationTask = Task { [weak self] in
@@ -258,44 +211,38 @@ import SwiftUI
           $0.frame.contains(NSPoint(x: converted.midX, y: converted.midY))
         })
       else {
-        if caret != nil || lockedAnchor == nil {
+        if caret != nil || needsPointerPosition {
           caret = nil
-          shakeTask?.cancel()
-          positionCard(forceRelocate: true)
+          positionCard()
         }
         return
       }
       guard caret != converted else { return }
       caret = converted
-      shakeTask?.cancel()
-      positionCard(forceRelocate: true)
-    } else if caret != nil || lockedAnchor == nil {
+      positionCard()
+    } else if caret != nil || needsPointerPosition {
       caret = nil
-      shakeTask?.cancel()
-      positionCard(forceRelocate: true)
+      positionCard()
     }
   }
 
   func showAuthorizationNotice(title: String, subtitle: String) {
     dismissal?.cancel()
-    shakeTask?.cancel()
+    boundaryFeedback?.cancel()
     temporaryKeys.unregister()
     isAuthorizationNoticeVisible = true
     if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
     clickMonitor = nil
     locationTask?.cancel()
     locationGeneration += 1
-    let image = DragCardImage.make(
-      title: title, subtitle: subtitle, fileCount: 0, thumbnail: nil, swatch: nil,
-      scheme: theme.effective, glass: true
-    ).image
+    renderContent(title: title, subtitle: subtitle)
     let oldFrame = panel.frame
-    install(image)
     let screen = NSScreen.screens.first(where: { $0.frame.intersects(oldFrame) }) ?? NSScreen.main
-    let visible = screen?.visibleFrame ?? oldFrame
-    let frame = Self.centeredFrame(
-      center: NSPoint(x: oldFrame.midX, y: oldFrame.midY), size: image.size, visible: visible)
-    panel.setFrame(frame, display: true)
+    if let visible = screen?.visibleFrame, !visible.contains(oldFrame) {
+      let frame = Self.centeredFrame(
+        center: NSPoint(x: oldFrame.midX, y: oldFrame.midY), size: oldFrame.size, visible: visible)
+      panel.setFrameOrigin(frame.origin)
+    }
     panel.alphaValue = 1
     panel.orderFrontRegardless()
     dismissal = Task { [weak self] in
@@ -318,12 +265,12 @@ import SwiftUI
 
   private func dismiss(notifying: Bool) {
     dismissal?.cancel()
-    shakeTask?.cancel()
+    boundaryFeedback?.cancel()
     temporaryKeys.unregister()
     panel.orderOut(nil)
     pointer = nil
     caret = nil
-    lockedAnchor = nil
+    needsPointerPosition = false
     locationGeneration += 1
     locationTask?.cancel()
     locationTask = nil
@@ -334,21 +281,39 @@ import SwiftUI
     if notifying { onDismiss?() }
   }
 
-  private func install(_ image: NSImage) {
-    let view = NSImageView(frame: NSRect(origin: .zero, size: image.size))
-    view.image = image
-    let container = NSView(frame: view.frame)
-    let glass = NSVisualEffectView(frame: view.frame.insetBy(dx: 10, dy: 10))
+  private func installSurface() {
+    let frame = DragCardImage.floatingFrame
+    let pad = DragCardImage.floatingPadding
+    let glass = NSVisualEffectView(frame: frame.insetBy(dx: pad, dy: pad))
     glass.material = .popover
     glass.blendingMode = .behindWindow
     glass.state = .active
     glass.wantsLayer = true
-    glass.layer?.cornerRadius = 12
+    glass.layer?.cornerRadius = DragCardImage.floatingCornerRadius
     glass.layer?.masksToBounds = true
+
+    let container = NSView(frame: frame)
     container.addSubview(glass)
-    container.addSubview(view)
+    container.addSubview(chromeView)
+    container.addSubview(contentImageView)
     panel.contentView = container
-    panel.appearance = theme.appearance()
+  }
+
+  private func renderContent(
+    title: String, subtitle: String, fileCount: Int = 0, thumbnail: NSImage? = nil,
+    swatch: NSColor? = nil, multilineContent: Bool = false, tag: String? = nil
+  ) {
+    let scheme = theme.effective
+    let increaseContrast = theme.increaseContrast
+    if chromeAppearance?.scheme != scheme || chromeAppearance?.increaseContrast != increaseContrast
+    {
+      panel.appearance = theme.appearance()
+      chromeView.image = DragCardImage.floatingChrome(scheme: scheme)
+      chromeAppearance = (scheme, increaseContrast)
+    }
+    contentImageView.image = DragCardImage.floatingContent(
+      title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail, swatch: swatch,
+      scheme: scheme, multilineContent: multilineContent, tag: tag)
   }
 
   private static func centeredFrame(center: NSPoint, size: NSSize, visible: NSRect) -> NSRect {
@@ -356,24 +321,13 @@ import SwiftUI
     let y = min(max(center.y - size.height / 2, visible.minY), visible.maxY - size.height)
     return NSRect(x: x, y: y, width: size.width, height: size.height)
   }
-  private func shake() {
-    if reduceMotion() {
-      shakeTask = Task { [weak self] in
-        guard !Task.isCancelled, let self else { return }
-        self.panel.alphaValue = 0.82
-        try? await Task.sleep(for: .milliseconds(120))
-        guard !Task.isCancelled else { return }
-        self.panel.alphaValue = 1
-      }
-      return
-    }
-    let origin = panel.frame.origin
-    shakeTask = Task { [weak self] in
-      for offset in [4.0, -4, 4, -4, 4, -4, 0] {
-        guard !Task.isCancelled, let self else { return }
-        self.panel.setFrameOrigin(NSPoint(x: origin.x + offset, y: origin.y))
-        try? await Task.sleep(for: .nanoseconds(250_000_000 / 7))
-      }
+  private func flashBoundary() {
+    boundaryFeedback = Task { [weak self] in
+      guard !Task.isCancelled, let self else { return }
+      self.panel.alphaValue = 0.82
+      try? await Task.sleep(for: .milliseconds(120))
+      guard !Task.isCancelled else { return }
+      self.panel.alphaValue = 1
     }
   }
 }

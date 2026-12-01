@@ -94,31 +94,52 @@ struct ClipboardCardTests {
     card.dismiss()
   }
 
-  @Test @MainActor func imageClipboardCardShowsDimensionsInFullWidthBottomLine() {
-    let card = DragCardImage.make(
-      title: "", subtitle: "474 × 474", fileCount: 0,
-      thumbnail: NSImage(size: NSSize(width: 40, height: 40)),
-      swatch: nil, scheme: .light, glass: true)
-    #expect(card.image.size.width == DragCard.floatingMinWidth + 20)
-    #expect(card.image.size.width <= DragCard.floatingMaxWidth + 20)
-    #expect(card.image.size.height == DragCard.floatingHeight + 20)
+  @Test @MainActor func clipboardCardKeepsItsFrameAndGlassAcrossContentChanges() throws {
+    _ = NSApplication.shared
+    let card = ClipboardCard(theme: ThemeManager())
+    defer { card.dismiss() }
+    card.show(
+      index: 0, count: 2, title: "好", subtitle: "", thumbnail: nil, swatch: nil,
+      fileCount: 0, boundary: false)
+    let frame = card.panel.frame
+    let container = try #require(card.panel.contentView)
+    let glass = try #require(container.subviews.first { $0 is NSVisualEffectView })
+    let images = container.subviews.compactMap { $0 as? NSImageView }
+    let chrome = try #require(images.first)
+    let previousChrome = chrome.image
+    let content = try #require(images.last)
+    let previousContent = content.image
+
+    card.show(
+      index: 1, count: 2, title: "1568 × 2060", subtitle: "303 KB",
+      thumbnail: NSImage(size: NSSize(width: 40, height: 60)), swatch: nil,
+      fileCount: 0, boundary: true, tag: "PNG")
+
+    #expect(frame.size == NSSize(width: 300, height: 104))
+    #expect(card.panel.frame == frame)
+    #expect(card.panel.contentView === container)
+    #expect(container.subviews.first { $0 is NSVisualEffectView } === glass)
+    #expect(container.subviews.compactMap { $0 as? NSImageView }.last === content)
+    #expect(content.image !== previousContent)
+    #expect(chrome.image === previousChrome)
+
+    card.showAuthorizationNotice(title: "已复制", subtitle: "可按 ⌘V 粘贴")
+    #expect(card.panel.frame == frame)
+    #expect(card.panel.contentView === container)
   }
 
   @Test @MainActor func floatingCardCastsAnOutwardHaloOnlyInDarkMode() throws {
     func raster(_ scheme: ColorScheme) throws -> NSBitmapImageRep {
-      let card = DragCardImage.make(
-        title: "", subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
-        scheme: scheme, glass: true
-      ).image
+      let card = DragCardImage.floatingChrome(scheme: scheme)
       let tiff = try #require(card.tiffRepresentation)
       return try #require(NSBitmapImageRep(data: tiff))
     }
 
     let dark = try raster(.dark)
     let light = try raster(.light)
-    let dx = dark.pixelsWide / 220
+    let dx = dark.pixelsWide / 300
     let dy = dark.pixelsHigh / 104
-    for (x, y) in [(8, 52), (212, 52), (110, 8), (110, 96)] {
+    for (x, y) in [(8, 52), (292, 52), (150, 8), (150, 96)] {
       let darkPixel = try #require(dark.colorAt(x: x * dx, y: y * dy))
       let lightPixel = try #require(light.colorAt(x: x * dx, y: y * dy))
       #expect(darkPixel.alphaComponent > 0.02)
@@ -128,49 +149,12 @@ struct ClipboardCardTests {
     #expect(interior.alphaComponent == 0)
   }
 
-  @Test @MainActor func floatingCardsKeepTheirHeightAndFitVisibleText() {
-    func card(_ title: String, multiline: Bool = true, glass: Bool = true) -> NSSize {
-      DragCardImage.make(
-        title: title, subtitle: "", fileCount: 0, thumbnail: nil, swatch: nil,
-        scheme: .light, glass: glass, multilineContent: multiline
-      ).image.size
-    }
-
-    #expect(card("好的") == NSSize(width: 220, height: 104))
-    #expect(
-      card("短行\n也很短\n第三行\n" + String(repeating: "W", count: 100))
-        == NSSize(width: 220, height: 104))
-    let body = card(
-      "Before the next release, check the Markdown\npreview, tab bar and keyboard shortcuts in both\nthemes, then verify the floating card…"
-    )
-    #expect(body.width > 220)
-    #expect(body.width < 340)
-    #expect(body.height == 104)
-    #expect(card("好的", glass: false).height == 76)
-  }
-
   @Test @MainActor func floatingTextWrapsAtWordsAndTruncatesOnThirdLine() {
     let font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     let lines = DragCardImage.wrappedLines(
       "one two three four five extra fourth line", firstLineWidth: 52, lineWidth: 52,
       font: font)
     #expect(lines == ["one", "two", "three…"])
-  }
-
-  @Test @MainActor func floatingFileCardCanExpandForANameOrItsDirectory() {
-    func fileCard(title: String, subtitle: String) -> NSSize {
-      DragCardImage.make(
-        title: title, subtitle: subtitle, fileCount: 1,
-        thumbnail: NSImage(size: NSSize(width: 32, height: 32)),
-        swatch: nil, scheme: .dark, glass: true, tag: "MD"
-      ).image.size
-    }
-
-    #expect(fileCard(title: "短.md", subtitle: "docs") == NSSize(width: 220, height: 104))
-    #expect(
-      fileCard(title: String(repeating: "W", count: 40) + ".md", subtitle: "docs")
-        == NSSize(width: 340, height: 104))
-    #expect(fileCard(title: "短.md", subtitle: "Project Documentation / Release Notes").width > 220)
   }
 
   @Test @MainActor func floatingTextPreviewUsesAtMostTwoLines() {
@@ -265,38 +249,12 @@ struct ClipboardCardTests {
     #expect(!card.panel.collectionBehavior.contains(.stationary))
   }
 
-  @Test @MainActor func clipboardCardAnchoredFrameGrowsAwayFromLockedEdge() {
-    let screen = NSRect(x: 0, y: 0, width: 1000, height: 800)
-    let bottomAnchor = ClipboardCard.LockedAnchor(
-      centerX: 500, edgeY: 320, edge: .bottom, visible: screen)
-    let shortAbove = ClipboardCard.anchoredFrame(
-      anchor: bottomAnchor, size: NSSize(width: 220, height: 76))
-    let tallAbove = ClipboardCard.anchoredFrame(
-      anchor: bottomAnchor, size: NSSize(width: 280, height: 140))
-    #expect(shortAbove.minY == 320)
-    #expect(tallAbove.minY == 320)
-    #expect(tallAbove.maxY > shortAbove.maxY)
-
-    let topAnchor = ClipboardCard.LockedAnchor(
-      centerX: 500, edgeY: 720, edge: .top, visible: screen)
-    let shortBelow = ClipboardCard.anchoredFrame(
-      anchor: topAnchor, size: NSSize(width: 220, height: 76))
-    let tallBelow = ClipboardCard.anchoredFrame(
-      anchor: topAnchor, size: NSSize(width: 280, height: 140))
-    #expect(shortBelow.maxY == 720)
-    #expect(tallBelow.maxY == 720)
-    #expect(tallBelow.minY < shortBelow.minY)
-  }
-
-  @Test @MainActor func clipboardCardKeepsLockedEdgeAcrossItemSwitchesAndRespectsReduceMotion()
-    async
-  {
+  @Test @MainActor func clipboardCardKeepsItsPositionDuringBoundaryFeedback() async {
     _ = NSApplication.shared
     guard let screen = NSScreen.screens.first else { return }
     let bounds = CGRect(x: screen.frame.midX, y: 260, width: 1, height: 20)
     let card = ClipboardCard(
-      theme: ThemeManager(), focusedProcess: { 1001 }, caretBounds: { _ in bounds },
-      reduceMotion: { true })
+      theme: ThemeManager(), focusedProcess: { 1001 }, caretBounds: { _ in bounds })
     card.show(
       index: 0, count: 2, title: "短文本", subtitle: "3 字符", thumbnail: nil, swatch: nil,
       fileCount: 0, boundary: false, target: 1001)
@@ -314,14 +272,14 @@ struct ClipboardCardTests {
     card.dismiss()
   }
 
-  @Test @MainActor func clipboardCardPointerNearTopLocksTopEdgeAndGrowsDownward() {
+  @Test @MainActor func clipboardCardPointerNearTopStaysInPlaceWhenContentChanges() {
     _ = NSApplication.shared
     guard let screen = NSScreen.screens.first else { return }
     let visible = screen.visibleFrame
     let nearTopPointer = NSPoint(x: visible.midX, y: visible.maxY - 12)
     let card = ClipboardCard(
       theme: ThemeManager(), focusedProcess: { 1001 }, caretBounds: { _ in nil },
-      reduceMotion: { true }, mouseLocation: { nearTopPointer })
+      mouseLocation: { nearTopPointer })
     card.show(
       index: 0, count: 2, title: "短文本", subtitle: "3 字符", thumbnail: nil, swatch: nil,
       fileCount: 0, boundary: false)
@@ -333,10 +291,7 @@ struct ClipboardCardTests {
       index: 1, count: 2, title: "第一行很长很长\n第二行也很长很长", subtitle: "16 字符",
       thumbnail: NSImage(size: NSSize(width: 60, height: 60)), swatch: nil,
       fileCount: 0, boundary: false, multilineContent: true)
-    let expandedFrame = card.panel.frame
-    #expect(abs(expandedFrame.maxY - initialFrame.maxY) < 0.5)
-    #expect(expandedFrame.minY <= initialFrame.minY)
-    #expect(visible.contains(expandedFrame))
+    #expect(card.panel.frame == initialFrame)
     card.dismiss()
   }
 

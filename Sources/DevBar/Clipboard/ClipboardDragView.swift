@@ -294,26 +294,20 @@ struct ClipboardDragView: NSViewRepresentable {
 
 @MainActor enum DragCardImage {
   static func make(
-    _ content: ClipCardContent, scheme: ColorScheme, glass: Bool = false,
+    _ content: ClipCardContent, scheme: ColorScheme,
     deleteHover: Bool = false
   ) -> (image: NSImage, hotspot: NSPoint) {
     make(
       title: content.title, subtitle: content.subtitle, fileCount: content.stack,
-      thumbnail: content.icon, swatch: content.swatch, scheme: scheme, glass: glass,
+      thumbnail: content.icon, swatch: content.swatch, scheme: scheme,
       deleteHover: deleteHover, footer: content.note, multilineContent: content.multiline,
       tag: content.tag)
   }
   static func make(
     title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
-    scheme: ColorScheme, glass: Bool = false, deleteHover: Bool = false,
+    scheme: ColorScheme, deleteHover: Bool = false,
     footer: String? = nil, multilineContent: Bool = false, tag: String? = nil
   ) -> (image: NSImage, hotspot: NSPoint) {
-    if glass {
-      return makeFloating(
-        title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail,
-        swatch: swatch, scheme: scheme, multilineContent: multilineContent, tag: tag
-      )
-    }
     let displayTitle = DragCard.firstLine(title)
     let displaySubtitle = DragCard.firstLine(subtitle)
     let hasThumb = thumbnail != nil || swatch != nil
@@ -344,17 +338,13 @@ struct ClipboardDragView: NSViewRepresentable {
       : NSColor(DesignTokens.textPrimary(scheme)).withAlphaComponent(0.18)
     if deleteHover { shadow.shadowBlurRadius = 12 }
     shadow.set()
-    if !glass {
-      NSColor(DesignTokens.opaqueBackdrop(scheme)).setFill()
-      path.fill()
-      NSColor(DesignTokens.panelRaised(scheme)).setFill()
-      path.fill()
-    }
+    NSColor(DesignTokens.opaqueBackdrop(scheme)).setFill()
+    path.fill()
+    NSColor(DesignTokens.panelRaised(scheme)).setFill()
+    path.fill()
     NSShadow().set()
     path.lineWidth = 0.5
-    if glass {
-      NSColor(DesignTokens.lineBorder(scheme)).setStroke()
-    } else if deleteHover {
+    if deleteHover {
       NSColor.systemRed.setStroke()  // devbar:allow-color
     } else {
       NSColor(Color.blue).setStroke()  // devbar:allow-color
@@ -550,63 +540,18 @@ struct ClipboardDragView: NSViewRepresentable {
     return lines
   }
 
-  private static func makeFloating(
-    title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
-    scheme: ColorScheme, multilineContent: Bool, tag: String?
-  ) -> (image: NSImage, hotspot: NSPoint) {
-    let horizontalPad: CGFloat = 14
-    let cornerRadius: CGFloat = 12
-    let isImageCard = thumbnail != nil && fileCount == 0
-    let displayTitle =
-      fileCount == 1
-      ? String(title.prefix(while: { !$0.isNewline })) : DragCard.firstLine(title)
-    let displaySubtitle = DragCard.firstLine(subtitle)
-    let visibleTag = fileCount > 0 || swatch != nil || tag == "TXT" ? nil : tag
-    let tagWidth = visibleTag.map { tagSize($0) } ?? 0
-    let topRightReserve: CGFloat = tagWidth > 0 ? tagWidth + 8 : 0
-    let leadingReserve: CGFloat =
-      swatch != nil ? 26 : (isImageCard ? 72 : (thumbnail != nil ? 40 : 0))
-    let maxTextWidth = DragCard.floatingMaxWidth - horizontalPad * 2 - leadingReserve
-    let wrapsText = multilineContent && swatch == nil && visibleTag != "URL"
+  static let floatingPadding: CGFloat = 10
+  static let floatingCornerRadius: CGFloat = 12
+  static let floatingFrame = NSRect(
+    x: 0, y: 0, width: DragCard.floatingWidth + 2 * floatingPadding,
+    height: DragCard.floatingHeight + 2 * floatingPadding)
 
-    let bodyFont = NSFont.systemFont(ofSize: 12.5)
-    let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
-    let subtitleFont = NSFont.systemFont(ofSize: 11.5)
-    let swatchFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    let singleLineFont = swatch == nil ? titleFont : swatchFont
-
-    let lines =
-      wrapsText
-      ? wrappedLines(
-        title, firstLineWidth: maxTextWidth - topRightReserve, lineWidth: maxTextWidth,
-        font: bodyFont)
-      : []
-    let desiredTextWidth: CGFloat
-    if wrapsText {
-      desiredTextWidth =
-        lines.enumerated().map { index, line in
-          textWidth(line, font: bodyFont) + (index == 0 ? topRightReserve : 0)
-        }.max() ?? topRightReserve
-    } else {
-      desiredTextWidth = max(
-        textWidth(displayTitle, font: singleLineFont) + topRightReserve,
-        textWidth(displaySubtitle, font: subtitleFont))
-    }
-    let width = min(
-      DragCard.floatingMaxWidth,
-      max(
-        DragCard.floatingMinWidth,
-        (horizontalPad * 2 + leadingReserve + desiredTextWidth).rounded(.up)))
-    let fullTextWidth = width - horizontalPad * 2 - leadingReserve
-    let firstLineWidth = fullTextWidth - topRightReserve
-    let lineHeight: CGFloat = 17
-    let cardHeight = DragCard.floatingHeight
-
-    let pad: CGFloat = 10
-    let image = NSImage(size: NSSize(width: width + pad * 2, height: cardHeight + pad * 2))
+  static func floatingChrome(scheme: ColorScheme) -> NSImage {
+    let image = NSImage(size: floatingFrame.size)
     image.lockFocus()
-    let bounds = NSRect(x: pad, y: pad, width: width, height: cardHeight)
-    let path = NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
+    let bounds = floatingFrame.insetBy(dx: floatingPadding, dy: floatingPadding)
+    let path = NSBezierPath(
+      roundedRect: bounds, xRadius: floatingCornerRadius, yRadius: floatingCornerRadius)
     if scheme == .dark {
       NSGraphicsContext.saveGraphicsState()
       let outside = NSBezierPath(rect: NSRect(origin: .zero, size: image.size))
@@ -627,6 +572,46 @@ struct ClipboardDragView: NSViewRepresentable {
     path.lineWidth = 0.5
     NSColor(DesignTokens.lineBorder(scheme)).setStroke()
     path.stroke()
+
+    image.unlockFocus()
+    return image
+  }
+
+  static func floatingContent(
+    title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
+    scheme: ColorScheme, multilineContent: Bool = false, tag: String? = nil
+  ) -> NSImage {
+    let horizontalPad: CGFloat = 14
+    let isImageCard = thumbnail != nil && fileCount == 0
+    let displayTitle =
+      fileCount == 1
+      ? String(title.prefix(while: { !$0.isNewline })) : DragCard.firstLine(title)
+    let displaySubtitle = DragCard.firstLine(subtitle)
+    let visibleTag = fileCount > 0 || swatch != nil || tag == "TXT" ? nil : tag
+    let tagWidth = visibleTag.map { tagSize($0) } ?? 0
+    let topRightReserve: CGFloat = tagWidth > 0 ? tagWidth + 8 : 0
+    let leadingReserve: CGFloat =
+      swatch != nil ? 26 : (isImageCard ? 72 : (thumbnail != nil ? 40 : 0))
+    let fullTextWidth = DragCard.floatingWidth - horizontalPad * 2 - leadingReserve
+    let firstLineWidth = fullTextWidth - topRightReserve
+    let wrapsText = multilineContent && swatch == nil && visibleTag != "URL"
+
+    let bodyFont = NSFont.systemFont(ofSize: 12.5)
+    let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    let subtitleFont = NSFont.systemFont(ofSize: 11.5)
+    let swatchFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let singleLineFont = swatch == nil ? titleFont : swatchFont
+
+    let lines =
+      wrapsText
+      ? wrappedLines(
+        title, firstLineWidth: firstLineWidth, lineWidth: fullTextWidth,
+        font: bodyFont)
+      : []
+    let lineHeight: CGFloat = 17
+    let image = NSImage(size: floatingFrame.size)
+    image.lockFocus()
+    let bounds = floatingFrame.insetBy(dx: floatingPadding, dy: floatingPadding)
 
     var textX = bounds.minX + horizontalPad
     if let swatch {
@@ -707,6 +692,6 @@ struct ClipboardDragView: NSViewRepresentable {
     }
 
     image.unlockFocus()
-    return (image, NSPoint(x: pad + width, y: pad))
+    return image
   }
 }
