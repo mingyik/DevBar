@@ -10,10 +10,14 @@ import SwiftUI
       NSPoint(x: origin.x + x * scale, y: origin.y - y * scale)
     }
 
-    let fill = NSColor(DesignTokens.opaqueBackdrop(.light))
+    let isDark = scheme == .dark
+    let pearl = NSColor(DesignTokens.opaqueBackdrop(.light))
     let white = NSColor(DesignTokens.textPrimary(.dark))
     let ink = NSColor(DesignTokens.textPrimary(.light))
-    let outline = ink.withAlphaComponent(scheme == .dark ? 0.52 : 0.76)
+    let silhouette = isDark ? white : NSColor(DesignTokens.opaqueBackdrop(.dark))
+    let outline = ink.withAlphaComponent(0.52)
+    let edge = isDark ? outline : nil
+    let detail = isDark ? outline : pearl.withAlphaComponent(0.88)
     let softDetail = ink.withAlphaComponent(0.10)
 
     func paint(
@@ -37,14 +41,14 @@ import SwiftUI
     farEar.curve(to: point(6, -23), controlPoint1: point(3, -17), controlPoint2: point(4, -23))
     farEar.curve(to: point(13, -16), controlPoint1: point(8, -24), controlPoint2: point(11, -21))
     farEar.close()
-    paint(farEar, fill: fill, stroke: outline)
+    paint(farEar, fill: isDark ? pearl : silhouette, stroke: edge)
 
     let tail = NSBezierPath()
     tail.move(to: point(43, -12))
     tail.curve(to: point(48, -13), controlPoint1: point(43, -16), controlPoint2: point(48, -16))
     tail.curve(to: point(47, -10), controlPoint1: point(49, -12), controlPoint2: point(48, -11))
     tail.close()
-    paint(tail, fill: fill, stroke: outline)
+    paint(tail, fill: isDark ? pearl : silhouette, stroke: edge)
 
     let body = NSBezierPath()
     body.move(to: point(0, -5))
@@ -63,7 +67,7 @@ import SwiftUI
     body.line(to: point(13, 0))
     body.curve(to: point(0, -5), controlPoint1: point(7, 1), controlPoint2: point(-0.5, 0))
     body.close()
-    paint(body, fill: scheme == .dark ? white : fill, stroke: outline)
+    paint(body, fill: silhouette, stroke: edge)
 
     let innerEar = NSBezierPath()
     innerEar.move(to: point(17, -17))
@@ -73,7 +77,11 @@ import SwiftUI
       to: point(21.3, -15), controlPoint1: point(22.5, -23), controlPoint2: point(22.5, -18))
     innerEar.curve(to: point(17, -17), controlPoint1: point(19, -15), controlPoint2: point(17, -16))
     innerEar.close()
-    paint(innerEar, fill: softDetail)
+    if isDark {
+      paint(innerEar, fill: softDetail)
+    } else {
+      paint(innerEar, stroke: pearl.withAlphaComponent(0.68), width: 0.65)
+    }
 
     let muzzle = NSBezierPath()
     muzzle.move(to: point(1, -3.5))
@@ -82,18 +90,25 @@ import SwiftUI
     muzzle.curve(to: point(7, -0.4), controlPoint1: point(13, 0), controlPoint2: point(9, -0.4))
     muzzle.curve(to: point(1, -3.5), controlPoint1: point(3.2, 0), controlPoint2: point(1, -1.3))
     muzzle.close()
-    paint(muzzle, fill: softDetail)
+    if isDark { paint(muzzle, fill: softDetail) }
 
     let nose = NSBezierPath(
       ovalIn: NSRect(
         x: point(2.5, -5.3).x, y: point(2.5, -5.3).y,
         width: 3.9 * scale, height: 2.5 * scale))
-    paint(nose, fill: outline)
+    paint(nose, fill: detail)
 
     let details = NSBezierPath()
     details.move(to: point(9, -9.5))
+    let eyeCurveY: CGFloat = isDark ? -8 : -8.4
     details.curve(
-      to: point(13.5, -9.5), controlPoint1: point(10.3, -8), controlPoint2: point(12.1, -8))
+      to: point(13.5, -9.5), controlPoint1: point(10.3, eyeCurveY),
+      controlPoint2: point(12.1, eyeCurveY))
+    if !isDark {
+      details.move(to: point(1.7, -4.5))
+      details.curve(
+        to: point(10.5, -5.0), controlPoint1: point(2.5, -8), controlPoint2: point(7, -8))
+    }
     details.move(to: point(4.5, -4.8))
     details.curve(
       to: point(7.5, -1), controlPoint1: point(4.2, -2.8), controlPoint2: point(5.5, -1.5))
@@ -102,6 +117,6 @@ import SwiftUI
     details.move(to: point(37, -4.5))
     details.curve(
       to: point(41, -0.55), controlPoint1: point(38, -2), controlPoint2: point(39.2, -1))
-    paint(details, stroke: outline, width: 0.75)
+    paint(details, stroke: detail, width: 0.75)
   }
 }
