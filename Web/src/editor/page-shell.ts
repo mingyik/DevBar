@@ -1,6 +1,6 @@
-import captureSymbol from "../assets/icons/capture.png";
 import clearSymbol from "../assets/icons/clear.png";
 import copySymbol from "../assets/icons/copy.png";
+import exportSymbol from "../assets/icons/export.png";
 import saveSymbol from "../assets/icons/save.svg";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { StateEffect, type Extension } from "@codemirror/state";
@@ -37,7 +37,7 @@ const icons: Record<string, string> = {
   save: '<path d="M4 4h12l4 4v12H4V4Z"/><path d="M8 4v6h8V4M8 20v-6h8v6"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/>',
   exportImage:
-    '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="m8 16 4-4 4 4M12 6v6"/>',
+    '<path d="M12 3v12"/><path d="m8 7 4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
   clear:
     '<path d="m13 10 6.5-6.5a1.4 1.4 0 0 1 2 2L15 12"/><path d="m10 9 5 5-4 4-5-5 4-4Z"/><path d="M6 13c-3 0-4 2-4 5v3h3c3 0 5-1 5-4M5 18l2-2"/>',
   copied: '<path d="m5 12 4 4L19 6"/>',
@@ -49,7 +49,7 @@ export function setIcon(button: HTMLButtonElement, name: string): void {
     copy: copySymbol,
     clear: clearSymbol,
     save: saveSymbol,
-    exportImage: captureSymbol,
+    exportImage: exportSymbol,
   };
   if (symbols[name]) {
     const icon = element("span", "system-icon");
