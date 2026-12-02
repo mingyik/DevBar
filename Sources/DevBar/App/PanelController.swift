@@ -222,7 +222,7 @@ final class PanelController {
           return
         }
         let sidebar =
-          self.model.documentSidebarVisible ? self.model.documentSidebarWidth + 0.7 : 0
+          self.model.documentSidebarVisible ? self.model.documentSidebarWidth : 0
         let contentWidth = max(0, self.panel.frame.width - sidebar)
         self.documentPreviewCustomSize = CGSize(
           width: contentWidth, height: self.panel.frame.height)
@@ -640,7 +640,6 @@ final class PanelController {
 
   private func reposition(
     animated: Bool = true,
-    avoidDocumentContentReflow: Bool = false,
     anchorTrailingEdge: Bool = false
   ) {
     let screens = NSScreen.screens.map {
@@ -666,7 +665,7 @@ final class PanelController {
       if availableWidth > 0 {
         let minimumWidth =
           allowsPreviewResize && model.documentSidebarVisible
-          ? ceil(Self.documentPreviewMinimum.width + PanelLayout.sidebarWidth + 0.7) : 0
+          ? ceil(Self.documentPreviewMinimum.width + PanelLayout.sidebarWidth) : 0
         layoutVisible.size.width = min(layoutVisible.width, max(availableWidth, minimumWidth))
       }
     }
@@ -680,7 +679,7 @@ final class PanelController {
       if model.documentSidebarWidth != layout.sidebarWidth {
         model.documentSidebarWidth = layout.sidebarWidth
       }
-      sidebar = model.documentSidebarVisible ? model.documentSidebarWidth + 0.7 : 0
+      sidebar = model.documentSidebarVisible ? model.documentSidebarWidth : 0
       if allowsPreviewResize, let custom = documentPreviewCustomSize {
         let customWidth = min(
           layoutVisible.width, ceil(max(Self.documentPreviewMinimum.width, custom.width) + sidebar))
@@ -709,13 +708,8 @@ final class PanelController {
         size: size, visibleFrame: layoutVisible)
     }
     layoutAnimationTask?.cancel()
-    let currentContentWidth = panel.frame.width - model.documentSidebarPresentationWidth
-    let documentContentWidthChanged = abs(currentContentWidth - (frame.width - sidebar)) >= 1
     let meetsResizeMinimum = !allowsPreviewResize || panel.frame.width >= panel.minSize.width
-    let shouldAnimate =
-      animated && meetsResizeMinimum
-      && !(avoidDocumentContentReflow && documentContentWidthChanged)
-    guard shouldAnimate, panel.isVisible,
+    guard animated, meetsResizeMinimum, panel.isVisible,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       panel.frame != frame || model.documentSidebarPresentationWidth != sidebar
     else {
@@ -783,7 +777,7 @@ final class PanelController {
     guard panel.isVisible, model.page == .doc else { return }
     documents.pruneMissingRecent()
     model.documentSidebarVisible.toggle()
-    reposition(animated: true, avoidDocumentContentReflow: true, anchorTrailingEdge: true)
+    reposition(animated: false, anchorTrailingEdge: true)
   }
 
   private var sidebarActionInProgress = false

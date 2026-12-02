@@ -13,6 +13,7 @@ vi.mock("../src/doc/preview", () => ({
   }),
 }));
 vi.mock("../src/doc/mermaid", () => ({
+  fitMermaidElements: () => {},
   renderMermaidElements: async () => {},
 }));
 import { renderDocument } from "../src/doc/document";

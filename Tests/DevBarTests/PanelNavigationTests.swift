@@ -673,6 +673,42 @@ import Testing
       }
     }
   }
+  controller.webHost.setDocumentDisplay("preview")
+  for _ in 0..<100 {
+    if controller.model.documentDisplay == "preview" { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  try await waitForLayoutSettled()
+  let previewFrame = controller.panel.frame
+  controller.panel.setFrameOrigin(
+    CGPoint(x: visible.maxX - previewFrame.width, y: previewFrame.minY))
+  try await Task.sleep(for: .milliseconds(400))
+  let recordedWidth =
+    try await webView.evaluateJavaScript(
+      """
+      (() => {
+        const preview = document.querySelector('#doc .preview');
+        window.__sidebarStableHeading = preview.querySelector('h1');
+        return preview.clientWidth;
+      })()
+      """) as? Int
+  let previewWidth = try #require(recordedWidth)
+  for _ in 0..<2 {
+    controller.model.onToggleDocumentSidebar?()
+    try await Task.sleep(for: .milliseconds(650))
+    let state =
+      try await webView.evaluateJavaScript(
+        """
+        (() => {
+          const preview = document.querySelector('#doc .preview');
+          return [preview.clientWidth,
+            Number(!!window.__sidebarStableHeading &&
+              preview.querySelector('h1') === window.__sidebarStableHeading)];
+        })()
+        """) as? [Int]
+    #expect(state == [previewWidth, 1])
+  }
+
   controller.webHost.setDocumentDisplay("split")
   for _ in 0..<100 {
     if controller.model.documentSplit { break }
@@ -946,7 +982,7 @@ import Testing
       x: visible.minX, y: controller.panel.frame.minY, width: 420,
       height: controller.panel.frame.height), display: true)
   controller.model.onToggleDocumentSidebar?()
-  #expect(controller.panel.minSize.width >= 420 + controller.model.documentSidebarWidth + 0.7)
+  #expect(controller.panel.minSize.width >= 420 + controller.model.documentSidebarWidth)
   #expect(controller.panel.frame.width >= controller.panel.minSize.width)
 
   // Send the same events that a mouse drag delivers to the panel.

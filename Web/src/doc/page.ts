@@ -34,7 +34,11 @@ import {
   type DisplayMode,
   type DocMode,
 } from "./mode";
-import { releaseMermaidCache, svgToPngBase64 } from "./mermaid";
+import {
+  fitMermaidElements,
+  releaseMermaidCache,
+  svgToPngBase64,
+} from "./mermaid";
 import { releaseHighlighter } from "./highlight";
 
 export type DocumentState = PageState & {
@@ -58,7 +62,6 @@ export class DocPage {
   private exportInProgress = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
-  private resizeTimer: ReturnType<typeof setTimeout> | undefined;
   private infoTimer: ReturnType<typeof setTimeout> | undefined;
   private renderKey = "";
   private importRevision = 0;
@@ -169,19 +172,9 @@ export class DocPage {
         if (
           !this.released &&
           (this.display === "preview" || this.display === "split") &&
-          !this.shell.root.hidden &&
-          this.shell.preview.clientWidth > 0
+          !this.shell.root.hidden
         ) {
-          clearTimeout(this.resizeTimer);
-          this.resizeTimer = setTimeout(() => {
-            if (
-              !this.released &&
-              (this.display === "preview" || this.display === "split") &&
-              !this.shell.root.hidden &&
-              this.shell.preview.clientWidth > 0
-            )
-              void this.render();
-          }, 260);
+          fitMermaidElements(shell.preview);
         }
       }).observe(shell.preview);
     }
@@ -587,7 +580,7 @@ export class DocPage {
       "pure-mermaid",
       this.mode === "mermaid",
     );
-    const key = `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.preview.clientWidth}:${this.shell.text}`;
+    const key = `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.text}`;
     if (key === this.renderKey) return this.pending;
     this.renderKey = key;
     const documentId = this.documentID;
@@ -648,11 +641,9 @@ export class DocPage {
     this.released = true;
     clearTimeout(this.timer);
     clearTimeout(this.previewTimer);
-    clearTimeout(this.resizeTimer);
     clearTimeout(this.infoTimer);
     await this.pending;
     this.shell.preview.replaceChildren();
-    clearTimeout(this.resizeTimer);
     this.renderKey = "";
     releaseDocumentPreview(this.shell.preview.ownerDocument);
     releaseMermaidCache();

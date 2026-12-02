@@ -1,6 +1,6 @@
 import { installReadOnlyScrollbars } from "../styles/readonly-scroll";
 import { createMarkdownPreview } from "./preview";
-import { renderMermaidElements } from "./mermaid";
+import { fitMermaidElements, renderMermaidElements } from "./mermaid";
 import type { Theme } from "./highlight";
 import type { DocMode } from "./mode";
 const revisions = new WeakMap<HTMLElement, number>();
@@ -37,21 +37,10 @@ export async function renderDocument(
     staged.innerHTML = await preview.renderAsync(text, options.theme);
   }
   if (revisions.get(root) !== revision) return;
-  const rootStyle = root.ownerDocument.defaultView?.getComputedStyle(root);
-  const parsePixels = (value: string | undefined) => {
-    const parsed = Number.parseFloat(value ?? "");
-    return Number.isFinite(parsed) ? parsed : 0;
-  };
-  const availableDiagramWidth = Math.max(
-    0,
-    root.clientWidth -
-      parsePixels(rootStyle?.paddingLeft) -
-      parsePixels(rootStyle?.paddingRight) -
-      16,
-  );
-  await renderMermaidElements(staged, options.theme, availableDiagramWidth);
+  await renderMermaidElements(staged, options.theme);
   if (revisions.get(root) !== revision) return;
   root.replaceChildren(...Array.from(staged.childNodes));
+  fitMermaidElements(root);
   if (options.loadImage) {
     const pending = Array.from(
       root.querySelectorAll<HTMLElement>("[data-image-address]"),

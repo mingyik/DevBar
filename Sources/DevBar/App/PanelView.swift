@@ -55,9 +55,10 @@ struct PanelView: View {
   }
 
   private func documentSidebar(_ scheme: ColorScheme) -> some View {
-    HStack(spacing: 0) {
+    let dividerWidth: CGFloat = 0.7
+    return HStack(spacing: 0) {
       DocumentSidebarView(
-        theme: theme, session: documents, width: model.documentSidebarWidth,
+        theme: theme, session: documents, width: max(0, model.documentSidebarWidth - dividerWidth),
         documentDirty: model.documentDirty,
         pendingSelectionID: model.pendingDocumentSelectionID,
         onOpen: { entry in
@@ -76,7 +77,7 @@ struct PanelView: View {
       )
       Rectangle()
         .fill(DesignTokens.lineDivider(scheme))
-        .frame(width: 0.7)
+        .frame(width: dividerWidth)
         .padding(.vertical, 10)
     }
     .frame(width: model.documentSidebarPresentationWidth, alignment: .leading)

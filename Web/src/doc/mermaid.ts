@@ -180,11 +180,7 @@ export function renderMermaid(source: string, theme: Theme): Promise<string> {
   queue = result.catch(() => {});
   return result;
 }
-export async function renderMermaidElements(
-  root: HTMLElement,
-  theme: Theme,
-  availableWidth = Number.POSITIVE_INFINITY,
-) {
+export async function renderMermaidElements(root: HTMLElement, theme: Theme) {
   for (const element of Array.from(
     root.querySelectorAll<HTMLElement>(".mmd[data-src]"),
   )) {
@@ -192,20 +188,10 @@ export async function renderMermaidElements(
     try {
       element.innerHTML = await renderMermaid(source, theme);
       const svg = element.querySelector("svg");
-      const naturalWidth = Number(svg?.getAttribute("width"));
       const scroller = element.ownerDocument.createElement("div");
       scroller.className = "mmd-scroll";
       if (svg) scroller.append(svg);
       element.replaceChildren(scroller);
-      const isWide =
-        availableWidth > 0 &&
-        naturalWidth > availableWidth * WIDE_DIAGRAM_RATIO;
-      scroller.dataset.wide = String(isWide);
-      if (isWide)
-        scroller.style.setProperty(
-          "--mmd-svg-width",
-          `${naturalWidth * WIDE_DIAGRAM_SCALE}px`,
-        );
       element.classList.remove("mmd-error");
     } catch (error) {
       element.replaceChildren();
@@ -219,6 +205,36 @@ export async function renderMermaidElements(
     }
   }
 }
+/** Resize rendered diagrams without replacing the SVG, surrounding text, or images. */
+export function fitMermaidElements(root: HTMLElement): void {
+  const scrollers = root.querySelectorAll<HTMLElement>(".mmd-scroll");
+  if (scrollers.length === 0 || root.clientWidth <= 0) return;
+  const style = root.ownerDocument.defaultView?.getComputedStyle(root);
+  const availableWidth =
+    root.clientWidth -
+    (Number.parseFloat(style?.paddingLeft ?? "") || 0) -
+    (Number.parseFloat(style?.paddingRight ?? "") || 0) -
+    16;
+  for (const scroller of Array.from(scrollers)) {
+    const naturalWidth = Number(
+      scroller.querySelector("svg")?.getAttribute("width"),
+    );
+    const wide = String(
+      availableWidth > 0 && naturalWidth > availableWidth * WIDE_DIAGRAM_RATIO,
+    );
+    if (scroller.dataset.wide === wide) continue;
+    scroller.dataset.wide = wide;
+    if (wide === "true") {
+      scroller.style.setProperty(
+        "--mmd-svg-width",
+        `${naturalWidth * WIDE_DIAGRAM_SCALE}px`,
+      );
+    } else {
+      scroller.style.removeProperty("--mmd-svg-width");
+    }
+  }
+}
+
 /** Only produces image bytes. The host owns clipboard access. */
 export async function svgToPngBase64(
   svg: string,
