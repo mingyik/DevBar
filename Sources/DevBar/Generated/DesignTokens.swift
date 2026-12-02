@@ -492,11 +492,11 @@ enum DesignTokens {
   static func markdownPreviewQuote(_ scheme: ColorScheme) -> Color {
     switch scheme {
     case .light:
-      return Color(red: 0, green: 115.0 / 255, blue: 168.0 / 255, opacity: 1)
+      return Color(red: 92.0 / 255, green: 96.0 / 255, blue: 102.0 / 255, opacity: 1)
     case .dark:
       return Color(red: 147.0 / 255, green: 148.0 / 255, blue: 150.0 / 255, opacity: 1)
     @unknown default:
-      return Color(red: 0, green: 115.0 / 255, blue: 168.0 / 255, opacity: 1)
+      return Color(red: 92.0 / 255, green: 96.0 / 255, blue: 102.0 / 255, opacity: 1)
     }
   }
 
