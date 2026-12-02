@@ -69,7 +69,11 @@
   margin-right: 0;
 }
 :root[data-theme="dark"] .prose blockquote {
-  color: var(--markdown-text-body);
+  color: color-mix(
+    in srgb,
+    var(--markdown-text-body) 90%,
+    var(--snapshot-background)
+  );
 }
 .prose hr {
   border: 0;
