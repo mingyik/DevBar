@@ -78,7 +78,11 @@ export async function exportPreview(
     }
     const width = root.getBoundingClientRect().width,
       height = root.scrollHeight;
-    if (format === "png" && !imageDimensions(width, height, 2, shell.kind)) {
+    if (
+      format === "png" &&
+      shell.kind !== "doc" &&
+      !imageDimensions(width, height, 2, shell.kind)
+    ) {
       shell.updateInfo(strings.imageTooLarge);
       return;
     }
@@ -97,8 +101,6 @@ export async function exportPreview(
     });
     if (result.status === "saved" && typeof result.path === "string") {
       shell.updateInfo();
-    } else if (result.status === "pdfTooTall") {
-      shell.updateInfo(strings.pdfTooTall);
     } else
       shell.updateInfo(
         result.status === "tooLarge"

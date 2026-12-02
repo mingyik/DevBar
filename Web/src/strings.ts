@@ -53,7 +53,6 @@ export const strings = {
   invalidURL: "无法预览 URL",
   imageFailed: "长图生成失败",
   imageTooLarge: "内容太长，无法生成长图",
-  pdfTooTall: "单页 PDF 高度超过 14,400 pt，无法导出",
   saved: "已保存并复制",
   saveFailedDocument: "保存失败，内容已保留",
   saveExternalChanged: "文件已被外部修改，未保存",

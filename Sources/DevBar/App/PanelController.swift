@@ -121,8 +121,9 @@ final class PanelController {
     webHost.onToast = { text in
       model.toast = text
     }
-    webHost.onPreviewExportSaved = { [weak self] path in
-      self?.capture.showSavedNotice(Strings.captureSaved, path: URL(fileURLWithPath: path))
+    webHost.onPreviewExportSaved = { [weak self] paths in
+      let message = paths.count > 1 ? Strings.capturePartsSaved(paths.count) : Strings.captureSaved
+      self?.capture.showSavedNotice(message, paths: paths)
     }
     webHost.onClipboardWrite = { [weak clipboard] count in clipboard?.monitor.markSelfWrite(count) }
     webHost.onMemoryFlush = { [weak self] in self?.releaseHiddenVisualCaches() }

@@ -35,6 +35,16 @@ import WebKit
     false
   }
   #expect(html.lastPathComponent.hasPrefix("DevBar 文稿 "))
+
+  let parts = PreviewImage.partDestinations(directory: directory, now: date, count: 2) { _ in
+    false
+  }
+  let takenPart = parts.last?.path
+  let renamed = PreviewImage.partDestinations(directory: directory, now: date, count: 2) {
+    $0 == takenPart
+  }
+  #expect(renamed.first?.lastPathComponent.hasSuffix(" (2)-01.png") == true)
+  #expect(renamed.last?.lastPathComponent.hasSuffix(" (2)-02.png") == true)
 }
 
 @Test @MainActor func previewImageCapturesContentBelowASmallViewport() async throws {
@@ -80,8 +90,9 @@ import WebKit
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
-  let exporter = PreviewImage()
-  exporter.writesClipboard = false
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let exporter = PreviewImage(pasteboard: board)
   let html = """
     <div class="snapshot-root prose" style="width:794px">
       <div style="height:30px;background:CanvasText"></div>
@@ -106,6 +117,8 @@ import WebKit
     JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: String])
   let path = try #require(object["path"])
   let data = try Data(contentsOf: URL(fileURLWithPath: path))
+  #expect(board.data(forType: .png) == data)
+  #expect(object["paths"] == nil)
   let bitmap = try #require(NSBitmapImageRep(data: data))
   #expect(bitmap.pixelsWide == 1_588)
   #expect(bitmap.pixelsHigh == 32_768)
@@ -127,6 +140,88 @@ import WebKit
 private let darkExportBackground = "#252527"  // devbar:allow-color
 private let blackPNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAADklEQVR4nGNgGAVDFQAAAbwAATg0HvcAAAAASUVORK5CYII="
+
+@Test @MainActor func oversizedMarkdownPNGPreserves2xAndSplitsAtAGap() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  board.setString("original clipboard", forType: .string)
+  let originalChangeCount = board.changeCount
+  let exporter = PreviewImage(pasteboard: board)
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 120, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let result = await exporter.export(
+    page: "doc", width: 120, height: 17_010,
+    html: """
+      <div class="snapshot-root">
+        <div style="height:10000px;background:CanvasText"></div>
+        <div style="margin-top:10px;height:7000px;background:CanvasText"></div>
+      </div>
+      """,
+    css: "", theme: "light", background: "", directory: directory, host: window.contentView)
+  let reply = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+  let paths = try #require(reply["paths"] as? [String])
+  #expect(reply["path"] as? String == paths.first)
+  #expect(paths.count == 2)
+  #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).count == 2)
+  var heights = [Int]()
+  for (index, path) in paths.enumerated() {
+    #expect(path.hasSuffix(index == 0 ? "-01.png" : "-02.png"))
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    let bitmap = try #require(NSBitmapImageRep(data: data))
+    #expect(bitmap.pixelsWide == 240)
+    heights.append(bitmap.pixelsHigh)
+    let nearSeam = index == 0 ? bitmap.pixelsHigh - 6 : 6
+    let nearContent = index == 0 ? nearSeam - 20 : nearSeam + 20
+    let seam = try #require(bitmap.colorAt(x: 10, y: nearSeam)?.usingColorSpace(.sRGB))
+    let content = try #require(bitmap.colorAt(x: 10, y: nearContent)?.usingColorSpace(.sRGB))
+    #expect(abs(seam.redComponent - content.redComponent) > 0.5)
+  }
+  #expect(heights == [20_010, 14_010])
+  #expect(board.changeCount == originalChangeCount)
+  #expect(board.string(forType: .string) == "original clipboard")
+}
+
+@Test @MainActor func markdownPNGRejectsDocumentsThatWouldNeedMoreThanSixteenParts() async {
+  let result = await PreviewImage().export(
+    page: "doc", width: 794, height: 16_384 * 16 + 1,
+    html: "<div class='snapshot-root'>Document</div>",
+    css: "", theme: "light", background: "", host: NSView())
+  #expect(result == #"{"status":"tooLarge"}"#)
+}
+
+@Test @MainActor func markdownPNGHardCutsAnElementTallerThanOneImage() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let exporter = PreviewImage()
+  exporter.writesClipboard = false
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 120, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let result = await exporter.export(
+    page: "doc", width: 120, height: 16_400,
+    html: """
+      <div class="snapshot-root">
+        <div style="height:16400px;background:CanvasText"></div>
+      </div>
+      """,
+    css: "", theme: "light", background: "", directory: directory, host: window.contentView)
+  let reply = try #require(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+  let paths = try #require(reply["paths"] as? [String])
+  let heights = try paths.map { path in
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    return try #require(NSBitmapImageRep(data: data)).pixelsHigh
+  }
+  #expect(heights == [32_768, 32])
+}
 
 @Test @MainActor func markdownPreviewPDFContainsTheWholeDocumentInItsTheme() async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -158,43 +253,121 @@ private let blackPNG =
   let pdf = try #require(PDFDocument(url: url))
   #expect(pdf.string?.contains("First paragraph") == true)
   #expect(pdf.string?.contains("Last paragraph") == true)
-  let page = try #require(pdf.page(at: 0))
-  #expect(page.bounds(for: .mediaBox).height == 2_500)
-  let thumbnail = page.thumbnail(of: CGSize(width: 45, height: 625), for: .mediaBox)
-  let tiff = try #require(thumbnail.tiffRepresentation)
-  let bitmap = try #require(NSBitmapImageRep(data: tiff))
-  let background = try #require(
-    bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
-  #expect(abs(background.redComponent - 37.0 / 255) < 0.06)
-  let imagePixel = try #require(bitmap.colorAt(x: 10, y: 505)?.usingColorSpace(.sRGB))
-  let imageBackdrop = try #require(bitmap.colorAt(x: 35, y: 505)?.usingColorSpace(.sRGB))
-  #expect(imageBackdrop.redComponent - imagePixel.redComponent > 0.5)
+  #expect(pdf.pageCount >= 3)
+  for index in 0..<pdf.pageCount {
+    let page = try #require(pdf.page(at: index))
+    let size = page.bounds(for: .mediaBox).size
+    #expect(abs(size.width - 595.28) < 0.1)
+    #expect(abs(size.height - 841.89) < 0.1)
+    let context = try #require(
+      CGContext(
+        data: nil, width: 32, height: 48, bitsPerComponent: 8, bytesPerRow: 128,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.scaleBy(x: 32 / size.width, y: 48 / size.height)
+    context.drawPDFPage(try #require(page.pageRef))
+    let bytes = try #require(context.data?.assumingMemoryBound(to: UInt8.self))
+    for (x, y) in [(0, 0), (31, 0), (0, 47), (31, 47), (16, 0), (16, 47), (0, 24), (31, 24)] {
+      let pixel = y * 128 + x * 4
+      #expect(abs(Int(bytes[pixel]) - 37) < 12, "Page \(index + 1), pixel \(x),\(y)")
+      #expect(bytes[pixel + 3] == 255, "Page \(index + 1), pixel \(x),\(y)")
+    }
+  }
 }
 
-@Test @MainActor func markdownPreviewPDFEnforcesTheSinglePageLimit() async throws {
+@Test @MainActor func markdownPreviewPDFPaginatesAboveTheFormerHeightLimit() async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: directory) }
   let exporter = PreviewImage()
-  let host = NSView()
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 180, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let paragraphs = (1...16).map { "<p style='height:940px'>Section \($0)</p>" }.joined()
   let result = await exporter.export(
-    page: "doc", width: 794, height: 14_400.5,
-    html: "<div class='snapshot-root' style='height:14400.5px'>Document</div>",
-    css: "", theme: "light", background: "", format: .pdf, directory: directory, host: host)
+    page: "doc", width: 794, height: 16_000,
+    html: "<div class='snapshot-root'>\(paragraphs)<p>Final section</p></div>",
+    css: "", theme: "light", background: "", format: .pdf, directory: directory,
+    host: window.contentView)
   let reply = try #require(
     JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
-  #expect(reply["status"] == "pdfTooTall")
-  #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
-
-  let allowed = await exporter.export(
-    page: "doc", width: 794, height: 14_400,
-    html: "<div class='snapshot-root' style='height:14400px'>Document</div>",
-    css: "", theme: "light", background: "", format: .pdf, directory: directory, host: host)
-  let saved = try #require(
-    JSONSerialization.jsonObject(with: Data(allowed.utf8)) as? [String: String])
-  let path = try #require(saved["path"])
+  let path = try #require(reply["path"])
   let pdf = try #require(PDFDocument(url: URL(fileURLWithPath: path)))
-  #expect(pdf.page(at: 0)?.bounds(for: .mediaBox).height == 14_400)
+  #expect(pdf.pageCount > 10)
+  #expect(pdf.string?.contains("Final section") == true)
+}
+
+@Test @MainActor func markdownPreviewPDFSplitsTablesAndCodeAcrossPages() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 180, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let rows = (1...95).map { "<tr><td>Table row \($0)</td></tr>" }.joined()
+  let lines = (1...110).map { "Code line \($0)" }.joined(separator: "\n")
+  let result = await PreviewImage().export(
+    page: "doc", width: 794, height: 4_500,
+    html: """
+      <div class="snapshot-root prose" style="width:794px">
+        <h2>Table heading</h2>
+        <div class="table-wrap">
+          <table><thead><tr><th>Repeated header</th></tr></thead><tbody>\(rows)</tbody></table>
+        </div>
+        <pre>\(lines)</pre>
+        <p>Document footer</p>
+      </div>
+      """,
+    css: ".table-wrap{overflow-x:auto}td{height:25px}pre{line-height:20px}",
+    theme: "light", background: "", format: .pdf, directory: directory, host: window.contentView)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  let path = try #require(reply["path"])
+  let pdf = try #require(PDFDocument(url: URL(fileURLWithPath: path)))
+  let pages = (0..<pdf.pageCount).compactMap { pdf.page(at: $0)?.string }
+  #expect(pages.first?.contains("Table heading") == true)
+  #expect(pages.first?.contains("Table row 1") == true)
+  #expect(pages.first?.contains("Repeated header") == true)
+  #expect(pages.dropFirst().contains { $0.contains("Table row 95") })
+  #expect(pages.filter { $0.contains("Code line ") }.count >= 2)
+  #expect(pages.last?.contains("Code line 110") == true)
+  #expect(pages.last?.contains("Document footer") == true)
+}
+
+@Test @MainActor func markdownPreviewPDFFitsAnOversizedMermaidOnOnePage() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 180, height: 100), styleMask: .borderless,
+    backing: .buffered, defer: false)
+  window.orderBack(nil)
+  defer { window.orderOut(nil) }
+  let result = await PreviewImage().export(
+    page: "doc", width: 794, height: 3_600,
+    html: """
+      <div class="snapshot-root prose" style="width:794px">
+        <div class="mmd"><div class="mmd-scroll">
+          <svg width="800" height="3600" viewBox="0 0 800 3600">
+            <text x="20" y="100" font-size="90">Diagram start</text>
+            <text x="20" y="3520" font-size="90">Diagram end</text>
+          </svg>
+        </div></div>
+      </div>
+      """,
+    css: "", theme: "light", background: "", format: .pdf, directory: directory,
+    host: window.contentView)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  let path = try #require(reply["path"])
+  let pdf = try #require(PDFDocument(url: URL(fileURLWithPath: path)))
+  #expect(pdf.pageCount == 1)
+  #expect(pdf.string?.contains("Diagram start") == true)
+  #expect(pdf.string?.contains("Diagram end") == true)
 }
 
 @Test @MainActor func markdownPreviewHTMLKeepsTheThemeAndInlineResourcesWithoutPNGLimits()

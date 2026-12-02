@@ -122,6 +122,7 @@ enum Strings {
   static let captureSave = "保存"
   static let documentExportFileName = "DevBar 文稿"
   static let captureSaved = "已保存"
+  static func capturePartsSaved(_ count: Int) -> String { "已保存 \(count) 张长图" }
   static let captureReveal = "在 Finder 中显示"
   static let captureRealigning = "有未接上的区域，回到已拼内容处继续滑动"
   static let capturePartial = "还有未接上的区域，只保留已拼部分"

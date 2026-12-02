@@ -14,7 +14,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var autoImport = false
   var onClipboardWrite: ((Int) -> Void)?
   var onToast: ((String) -> Void)?
-  var onPreviewExportSaved: ((String) -> Void)?
+  var onPreviewExportSaved: (([URL]) -> Void)?
   var onMemoryFlush: (() -> Void)?
   var lastPreviewImagePath: String? { previewImage.lastSavedPath }
   var acceptsFiles: (() -> Bool)?
@@ -424,9 +424,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       if let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],
         object["status"] as? String == "saved"
       {
-        if format == .png { onClipboardWrite?(NSPasteboard.general.changeCount) }
         if let path = object["path"] as? String {
-          onPreviewExportSaved?(path)
+          let paths = object["paths"] as? [String] ?? [path]
+          if format == .png, paths.count == 1, previewImage.writesClipboard {
+            onClipboardWrite?(NSPasteboard.general.changeCount)
+          }
+          onPreviewExportSaved?(paths.map { URL(fileURLWithPath: $0) })
         }
       }
       return result

@@ -13,7 +13,7 @@ private final class CaptureHUDState {
   var unmatched = false
   var viewportRange: ClosedRange<Double>?
   var message = ""
-  var path: URL?
+  var paths: [URL] = []
   var finish: (() -> Void)?
   var save: (() -> Void)?
   var saveToDisk = false
@@ -228,7 +228,7 @@ private final class CaptureHUDState {
     state.viewportRange = nil
     state.unmatched = false
     state.message = ""
-    state.path = nil
+    state.paths = []
     state.saveToDisk = false
     state.finish = { finish.request() }
     state.save = { [weak self] in
@@ -315,7 +315,7 @@ private final class CaptureHUDState {
     activeRegion = nil
     state.message = message
     state.unmatched = false
-    state.path = path
+    state.paths = path.map { [$0] } ?? []
     state.finish = nil
     state.save = nil
     state.cancel = nil
@@ -329,9 +329,13 @@ private final class CaptureHUDState {
   }
 
   func showSavedNotice(_ message: String, path: URL?) {
+    showSavedNotice(message, paths: path.map { [$0] } ?? [])
+  }
+
+  func showSavedNotice(_ message: String, paths: [URL]) {
     noticeState.message = message
     noticeState.unmatched = false
-    noticeState.path = path
+    noticeState.paths = paths
     noticeState.finish = nil
     noticeState.save = nil
     noticeState.cancel = nil
@@ -465,8 +469,10 @@ private struct CaptureHUD: View {
               .font(.system(size: 12))
           }.help(
             Strings.captureFinish)
-        } else if let path = state.path {
-          Button(Strings.captureReveal) { NSWorkspace.shared.activateFileViewerSelecting([path]) }
+        } else if !state.paths.isEmpty {
+          Button(Strings.captureReveal) {
+            NSWorkspace.shared.activateFileViewerSelecting(state.paths)
+          }
         }
       }
     }

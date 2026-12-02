@@ -11,7 +11,11 @@ import os
   }
 
   private let logger = Logger(subsystem: "local.devbar.app", category: "preview")
-  private var savedPaths = Set<String>()
+  private static let maximumDocumentPNGHeight = 32_768
+  private static let maximumPNGPixels = 64_000_000
+  private static let maximumPNGParts = 16
+  private let pasteboard: NSPasteboard
+  private var savedExports: [String: [URL]] = [:]
   private var busy = false
   private var releaseWhenIdle = false
   private var canvas: WKWebView?
@@ -20,14 +24,19 @@ import os
   var writesClipboard = true
   private(set) var lastSavedPath: String?
 
+  init(pasteboard: NSPasteboard = .general) {
+    self.pasteboard = pasteboard
+    super.init()
+  }
+
   static func dimensions(width: Double, height: Double, page: String = "json") -> (Int, Int)? {
-    let maximumPixelHeight = page == "doc" ? 32_768 : 16_384
+    let maximumPixelHeight = page == "doc" ? maximumDocumentPNGHeight : 16_384
     guard width.isFinite, height.isFinite, width > 0, height > 0,
       width <= 8192, height <= Double(maximumPixelHeight) / 2
     else { return nil }
     let w = Int(ceil(width * 2))
     let h = Int(ceil(height * 2))
-    guard w * h <= 64_000_000 else { return nil }
+    guard w * h <= maximumPNGPixels else { return nil }
     return (w, h)
   }
 
@@ -65,6 +74,22 @@ import os
     return url
   }
 
+  static func partDestinations(
+    directory: URL, now: Date, count: Int, exists: (String) -> Bool
+  ) -> [URL] {
+    func numberedFiles(_ base: URL) -> [URL] {
+      let name = base.deletingPathExtension().lastPathComponent
+      return (0..<count).map { index in
+        let suffix = String(format: "%02d", index + 1)
+        return directory.appending(path: "\(name)-\(suffix).png")
+      }
+    }
+    let base = destination(directory: directory, now: now) { path in
+      numberedFiles(URL(fileURLWithPath: path)).contains { exists($0.path) }
+    }
+    return numberedFiles(base)
+  }
+
   static func snapshotDocument(
     html: String, css: String, theme: String, background: String, format: Format = .png,
     fileName: String? = nil, highContrast: Bool = false
@@ -73,9 +98,7 @@ import os
     let contrast = highContrast ? "high" : "normal"
     let safeCSS = css.replacingOccurrences(
       of: "</style", with: "<\\/style", options: .caseInsensitive)
-    let backdrop =
-      sanitizedHex(background).map { "html,body{background:\($0)}" }
-      ?? "html,body{background:var(--snapshot-background)}"
+    let backdrop = sanitizedHex(background) ?? "var(--snapshot-background)"
     let title: String
     let layout: String
     if format == .html {
@@ -90,6 +113,9 @@ import os
         html::-webkit-scrollbar{display:revert;width:revert;height:revert}
         html body .snapshot-root{margin:24px auto;max-width:100%}
         """
+    } else if format == .pdf {
+      title = ""
+      layout = PreviewPDF.printCSS
     } else {
       title = ""
       layout = """
@@ -101,7 +127,7 @@ import os
     return """
       <!doctype html><html data-theme="\(safeTheme)" data-contrast="\(contrast)"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">\(title)<style>
       \(safeCSS)
-      \(backdrop)
+      html,body{background:\(backdrop)}
       html,body{margin:0;display:block;height:auto;overflow:visible}
       html body .snapshot-root{display:block;visibility:visible;position:static;left:auto;top:auto;height:auto;overflow:visible}
       \(layout)
@@ -126,12 +152,23 @@ import os
       return #"{"status":"failed"}"#
     }
     let pixels = Self.dimensions(width: width, height: height, page: page)
-    if format == .png && pixels == nil { return #"{"status":"tooLarge"}"# }
+    let partHeight: Int?
+    if format == .png && pixels == nil {
+      guard page == "doc", let widthPixels = Self.dimensions(width: width, height: 0.5)?.0 else {
+        return #"{"status":"tooLarge"}"#
+      }
+      let limit = min(Self.maximumDocumentPNGHeight, Self.maximumPNGPixels / widthPixels)
+      guard height.isFinite, height > 0, height * 2 <= Double(limit * Self.maximumPNGParts) else {
+        return #"{"status":"tooLarge"}"#
+      }
+      partHeight = limit
+    } else {
+      partHeight = nil
+    }
     if format == .pdf {
       guard width.isFinite, height.isFinite, width > 0, height > 0 else {
         return #"{"status":"failed"}"#
       }
-      guard height <= 14_400 else { return #"{"status":"pdfTooTall"}"# }
     }
     busy = true
     defer {
@@ -144,6 +181,8 @@ import os
     let document = Self.snapshotDocument(
       html: html, css: css, theme: theme, background: background, format: format,
       fileName: fileName, highContrast: highContrast)
+    let folder =
+      directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
     do {
       let data: Data
       if format == .html {
@@ -153,44 +192,45 @@ import os
           return #"{"status":"failed"}"#
         }
         let viewportHeight: Double = page == "doc" ? 1024 : 512
-        let view = ensureCanvas(width: width, height: min(height, viewportHeight), host: host)
+        let view = ensureCanvas(
+          width: format == .pdf ? 794 : width, height: min(height, viewportHeight), host: host)
         guard await load(document, in: view) else { return #"{"status":"failed"}"# }
         if format == .pdf {
-          _ = try await view.callAsyncJavaScript(
-            """
-            await Promise.allSettled(Array.from(document.images, image => {
-              image.loading = "eager";
-              return image.decode();
-            }));
-            await document.fonts.ready;
-            return document.documentElement.offsetHeight;
-            """, arguments: [:], in: nil, contentWorld: .defaultClient)
-          let configuration = WKPDFConfiguration()
-          configuration.rect = CGRect(x: 0, y: 0, width: width, height: height)
-          data = try await view.pdf(configuration: configuration)
+          try await prepareForExport(view)
+          data = try await PreviewPDF().render(view)
         } else {
+          let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+          if let partHeight {
+            try await prepareForExport(view)
+            guard
+              let parts = try await pngParts(view, height: height, maximumHeight: partHeight)
+            else { return #"{"status":"tooLarge"}"# }
+            let files = try await savePNGParts(
+              parts, view: view, width: width, scale: scale, folder: folder)
+            lastSavedPath = files.first?.path
+            logger.notice("previewExport format=png parts=\(files.count, privacy: .public)")
+            return recordSaved(files)
+          }
           guard let pixels else { return #"{"status":"tooLarge"}"# }
           try? await Task.sleep(for: .milliseconds(200))
-          let scale = view.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
           data = try CaptureFileWriter.encode(
             await tiledSnapshot(view, width: width, height: height, pixels: pixels, scale: scale))
         }
       }
-      let folder =
-        directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
       let file = Self.destination(
         directory: folder, now: Date(), format: format, fileName: fileName
       ) {
         FileManager.default.fileExists(atPath: $0)
       }
       try data.write(to: file, options: .atomic)
-      if format == .png, writesClipboard { PasteboardBridge.writePNG(data, file: file) }
-      savedPaths.insert(file.path)
+      if format == .png, writesClipboard {
+        PasteboardBridge.writePNG(data, file: file, board: pasteboard)
+      }
       if format == .png { lastSavedPath = file.path }
       logger.notice(
         "previewExport format=\(format.rawValue, privacy: .public) bytes=\(data.count, privacy: .public)"
       )
-      return BridgeJSON.object(["status": .string("saved"), "path": .string(file.path)]).canonical()
+      return recordSaved([file])
     } catch {
       logger.error("previewExportFailed format=\(format.rawValue, privacy: .public)")
       return #"{"status":"failed"}"#
@@ -199,12 +239,97 @@ import os
 
   private enum SnapshotError: Error { case invalidViewport, invalidTile, allocation }
 
+  private func prepareForExport(_ view: WKWebView) async throws {
+    _ = try await view.callAsyncJavaScript(
+      """
+      await Promise.allSettled(Array.from(document.images, image => {
+        image.loading = "eager";
+        return image.decode();
+      }));
+      await document.fonts.ready;
+      return document.documentElement.offsetHeight;
+      """, arguments: [:], in: nil, contentWorld: .defaultClient)
+  }
+
+  private func pngParts(
+    _ view: WKWebView, height: Double, maximumHeight: Int
+  ) async throws -> [Range<Int>]? {
+    let result = try await view.callAsyncJavaScript(
+      """
+      const root = document.querySelector(".snapshot-root");
+      if (!root) return [];
+      const origin = root.getBoundingClientRect().top;
+      const boxes = Array.from(root.children).flatMap(block => {
+        const table = block.matches("table") ? block : block.querySelector(":scope > table");
+        return table?.rows.length ? Array.from(table.rows) : [block];
+      }).map(block => block.getBoundingClientRect())
+        .filter(rect => rect.height > 0)
+        .sort((a, b) => a.top - b.top);
+      let bottom = 0;
+      const cuts = [];
+      for (const rect of boxes) {
+        const top = rect.top - origin;
+        if (top >= bottom) cuts.push(top + bottom);
+        bottom = Math.max(bottom, rect.bottom - origin);
+      }
+      return cuts;
+      """, arguments: [:], in: nil, contentWorld: .defaultClient)
+    let total = Int(ceil(height * 2))
+    // The sum of the two CSS coordinates is the midpoint in 2× pixels.
+    let cuts = (result as? [Double] ?? []).filter { $0 > 0 && $0 < Double(total) }.map {
+      Int($0.rounded(.down))
+    }
+    var parts: [Range<Int>] = []
+    var start = 0
+    while start < total {
+      let remainingSlots = Self.maximumPNGParts - parts.count - 1
+      guard remainingSlots >= 0 else { return nil }
+      let limit = start + maximumHeight
+      let earliest = max(start + 1, total - remainingSlots * maximumHeight)
+      let end = total <= limit ? total : cuts.last { earliest <= $0 && $0 <= limit } ?? limit
+      parts.append(start..<end)
+      start = end
+    }
+    return parts
+  }
+
+  private func savePNGParts(
+    _ parts: [Range<Int>], view: WKWebView, width: Double, scale: CGFloat, folder: URL
+  ) async throws -> [URL] {
+    let manager = FileManager.default
+    let staging = folder.appending(path: ".\(UUID())", directoryHint: .isDirectory)
+    try manager.createDirectory(at: staging, withIntermediateDirectories: false)
+    defer { try? manager.removeItem(at: staging) }
+    let temporaryFiles = parts.indices.map { staging.appending(path: "\($0).png") }
+    for (part, file) in zip(parts, temporaryFiles) {
+      let image = try await tiledSnapshot(
+        view, width: width, height: Double(part.upperBound) / 2,
+        pixels: (Int(ceil(width * 2)), part.count), scale: scale, startPixel: part.lowerBound)
+      try autoreleasepool {
+        try CaptureFileWriter.encode(image).write(to: file)
+      }
+    }
+    let files = Self.partDestinations(
+      directory: folder, now: Date(), count: parts.count, exists: manager.fileExists(atPath:))
+    var published: [URL] = []
+    do {
+      for (temporaryFile, file) in zip(temporaryFiles, files) {
+        try manager.moveItem(at: temporaryFile, to: file)
+        published.append(file)
+      }
+    } catch {
+      for file in published { try? manager.removeItem(at: file) }
+      throw error
+    }
+    return files
+  }
+
   /// WebKit can omit composited/text content beyond its real viewport even when
   /// takeSnapshot's rect is taller. Scroll only the isolated export document and
   /// assemble viewport-sized tiles; never scroll or resize the user's panel.
   private func tiledSnapshot(
     _ view: WKWebView, width: Double, height: Double,
-    pixels: (Int, Int), scale: CGFloat
+    pixels: (Int, Int), scale: CGFloat, startPixel: Int = 0
   ) async throws -> CGImage {
     guard let viewport = try await view.evaluateJavaScript("window.innerHeight") as? Double,
       viewport > 0
@@ -216,10 +341,11 @@ import os
         space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else { throw SnapshotError.allocation }
-    var top = 0.0
+    var top = Double(startPixel) / 2
     while top < height {
       guard
-        let scroll = try await view.evaluateJavaScript("window.scrollTo(0, \(top)); window.scrollY")
+        let scroll = try await view.evaluateJavaScript(
+          "window.scrollTo(0, \(top.rounded(.down))); window.scrollY")
           as? Double
       else { throw SnapshotError.invalidTile }
       let localTop = max(0, top - scroll)
@@ -234,11 +360,11 @@ import os
       let image = try await view.takeSnapshot(configuration: config)
       guard let tiff = image.tiffRepresentation, let tile = NSBitmapImageRep(data: tiff)?.cgImage
       else { throw SnapshotError.invalidTile }
-      let startPixel = Int(ceil(top * 2))
-      let endPixel = min(pixels.1, Int(ceil((top + tileHeight) * 2)))
+      let startRow = Int(ceil(top * 2)) - startPixel
+      let endRow = min(pixels.1, Int(ceil((top + tileHeight) * 2)) - startPixel)
       context.draw(
         tile,
-        in: CGRect(x: 0, y: pixels.1 - endPixel, width: pixels.0, height: endPixel - startPixel))
+        in: CGRect(x: 0, y: pixels.1 - endRow, width: pixels.0, height: endRow - startRow))
       top += tileHeight
     }
     guard let image = context.makeImage() else { throw SnapshotError.allocation }
@@ -246,8 +372,18 @@ import os
   }
 
   func reveal(path: String) {
-    guard savedPaths.contains(path) else { return }
-    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    guard let files = savedExports[path] else { return }
+    NSWorkspace.shared.activateFileViewerSelecting(files)
+  }
+
+  private func recordSaved(_ files: [URL]) -> String {
+    let path = files[0].path
+    savedExports[path] = files
+    var result: [String: BridgeJSON] = ["status": .string("saved"), "path": .string(path)]
+    if files.count > 1 {
+      result["paths"] = .array(files.map { .string($0.path) })
+    }
+    return BridgeJSON.object(result).canonical()
   }
 
   private func ensureCanvas(width: Double, height: Double, host: NSView) -> WKWebView {
