@@ -370,7 +370,8 @@ export class DocPage {
     this.toggle.hidden = true; // Mode control lives in the native title bar.
     setButtonLabel(this.clearButton, strings.clear);
     this.exportButton.hidden = !this.previewAllowed;
-    if (!this.previewAllowed) this.exportMenu.hidePopover();
+    if (!this.previewAllowed && this.exportMenu.matches(":popover-open"))
+      this.exportMenu.hidePopover();
     setButtonLabel(this.exportButton, strings.exportDocument);
     this.previewActions.hidden = false;
     const dirty = this.dirty();
@@ -641,7 +642,7 @@ export class DocPage {
   }
 
   async releaseMemory(): Promise<void> {
-    this.exportMenu.hidePopover();
+    if (this.exportMenu.matches(":popover-open")) this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);
     await this.cacheDraft();
     this.released = true;
