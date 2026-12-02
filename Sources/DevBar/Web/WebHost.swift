@@ -418,7 +418,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         css: payload["css"]?.stringValue ?? "",
         theme: payload["theme"]?.stringValue ?? "light",
         background: payload["background"]?.stringValue ?? "",
-        format: format, highContrast: highContrast,
+        format: format, fileName: payload["fileName"]?.stringValue, highContrast: highContrast,
         directory: exportDirectory ?? DataLocations.captures,
         host: webView.window?.contentView)
       if let object = try? JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any],

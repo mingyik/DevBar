@@ -1,6 +1,7 @@
 import AppKit
 import PDFKit
 import Testing
+import WebKit
 
 @testable import DevBar
 
@@ -30,6 +31,10 @@ import Testing
   #expect(first.pathExtension == "png")
   #expect(!first.lastPathComponent.contains(".SSS"))
   #expect(second.lastPathComponent.contains(" (2)"))
+  let html = PreviewImage.destination(directory: directory, now: date, format: .html) { _ in
+    false
+  }
+  #expect(html.lastPathComponent.hasPrefix("DevBar 文稿 "))
 }
 
 @Test @MainActor func previewImageCapturesContentBelowASmallViewport() async throws {
@@ -120,6 +125,8 @@ import Testing
 }
 
 private let darkExportBackground = "#252527"  // devbar:allow-color
+private let blackPNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAADklEQVR4nGNgGAVDFQAAAbwAATg0HvcAAAAASUVORK5CYII="
 
 @Test @MainActor func markdownPreviewPDFContainsTheWholeDocumentInItsTheme() async throws {
   let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -135,14 +142,19 @@ private let darkExportBackground = "#252527"  // devbar:allow-color
     page: "doc", width: 180, height: 2_500,
     html: """
       <div class="snapshot-root"><div>First paragraph</div>
-      <div style="height:2400px"></div><div>Last paragraph</div></div>
+      <div style="height:1960px"></div>
+      <div style="background:Canvas;height:80px">
+      <img loading="lazy" src="data:image/png;base64,\(blackPNG)" style="width:80px;height:80px">
+      </div>
+      <div style="height:360px"></div><div>Last paragraph</div></div>
       """,
     css: "html[data-theme=dark]{color:white}", theme: "dark", background: darkExportBackground,
-    format: .pdf, directory: directory, host: window.contentView)
+    format: .pdf, fileName: "项目.周报.md", directory: directory, host: window.contentView)
   let reply = try #require(
     JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
   let url = URL(fileURLWithPath: try #require(reply["path"]))
   #expect(url.pathExtension == "pdf")
+  #expect(url.lastPathComponent.hasPrefix("项目.周报 "))
   let pdf = try #require(PDFDocument(url: url))
   #expect(pdf.string?.contains("First paragraph") == true)
   #expect(pdf.string?.contains("Last paragraph") == true)
@@ -153,6 +165,9 @@ private let darkExportBackground = "#252527"  // devbar:allow-color
   let background = try #require(
     bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
   #expect(abs(background.redComponent - 37.0 / 255) < 0.06)
+  let imagePixel = try #require(bitmap.colorAt(x: 10, y: 505)?.usingColorSpace(.sRGB))
+  let imageBackdrop = try #require(bitmap.colorAt(x: 35, y: 505)?.usingColorSpace(.sRGB))
+  #expect(imageBackdrop.redComponent - imagePixel.redComponent > 0.5)
 }
 
 @Test @MainActor func markdownPreviewHTMLKeepsTheThemeAndInlineResourcesWithoutPNGLimits()
@@ -163,24 +178,57 @@ private let darkExportBackground = "#252527"  // devbar:allow-color
   defer { try? FileManager.default.removeItem(at: directory) }
   let exporter = PreviewImage()
   let markup = """
-    <div class="snapshot-root"><p>Document</p>
+    <div class="snapshot-root" style="width:794px"><p>Document</p>
     <img src="data:image/png;base64,abc=" alt="Image">
-    <svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg></div>
+    <svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h1"/></svg>
+    <div style="height:600px"></div></div>
     """
   let result = await exporter.export(
-    page: "doc", width: 794, height: 25_000, html: markup, css: ".snapshot-root{padding:12px}",
-    theme: "dark", background: darkExportBackground, format: .html, highContrast: true,
+    page: "doc", width: 794, height: 25_000, html: markup,
+    css:
+      "*{scrollbar-width:none}*::-webkit-scrollbar{width:0;height:0}.snapshot-root{padding:12px}",
+    theme: "dark", background: darkExportBackground, format: .html,
+    fileName: "A & <b>.md", highContrast: true,
     directory: directory)
   let reply = try #require(
     JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
   let url = URL(fileURLWithPath: try #require(reply["path"]))
   let html = try String(contentsOf: url, encoding: .utf8)
   #expect(url.pathExtension == "html")
+  #expect(url.lastPathComponent.hasPrefix("A & <b> "))
   #expect(html.contains(#"data-theme="dark" data-contrast="high""#))
   #expect(html.contains("background:\(darkExportBackground)"))
   #expect(html.contains(".snapshot-root{padding:12px}"))
   #expect(html.contains("script-src 'none'"))
   #expect(html.contains(markup))
+  let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1_000, height: 200))
+  view.loadFileURL(url, allowingReadAccessTo: url)
+  var layout: [String: Any]?
+  for _ in 0..<100 {
+    layout =
+      try? await view.evaluateJavaScript(
+        """
+        (() => {
+          const root = document.querySelector('.snapshot-root');
+          if (!root) return null;
+          const rect = root.getBoundingClientRect();
+          return {
+          title: document.title, left: rect.left,
+          right: document.documentElement.clientWidth - rect.right,
+            scrollbar: getComputedStyle(document.documentElement).scrollbarWidth
+          };
+        })()
+        """
+      ) as? [String: Any]
+    if layout != nil { break }
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  let left = try #require(layout?["left"] as? Double)
+  let right = try #require(layout?["right"] as? Double)
+  #expect(left > 0)
+  #expect(abs(left - right) < 1)
+  #expect(layout?["scrollbar"] as? String == "auto")
+  #expect(layout?["title"] as? String == "A & <b>")
 }
 
 @Test @MainActor func importedMarkdownImageRendersAndExportsBelowTheViewport() async throws {

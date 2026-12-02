@@ -46,12 +46,15 @@ import os
   }
 
   static func destination(
-    directory: URL, now: Date, format: Format = .png, exists: (String) -> Bool
+    directory: URL, now: Date, format: Format = .png, fileName: String? = nil,
+    exists: (String) -> Bool
   ) -> URL {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-    let prefix = format == .png ? "DevBar 截图" : Strings.documentExportFileName
+    var prefix = format == .png ? "DevBar 截图" : documentTitle(fileName)
+    // Leave room for the timestamp, collision suffix and extension.
+    while prefix.utf8.count > 200 { prefix.removeLast() }
     let base = "\(prefix) \(formatter.string(from: now))"
     var url = directory.appending(path: "\(base).\(format.rawValue)")
     var index = 2
@@ -63,7 +66,8 @@ import os
   }
 
   static func snapshotDocument(
-    html: String, css: String, theme: String, background: String, highContrast: Bool = false
+    html: String, css: String, theme: String, background: String, format: Format = .png,
+    fileName: String? = nil, highContrast: Bool = false
   ) -> String {
     let safeTheme = theme == "dark" ? "dark" : "light"
     let contrast = highContrast ? "high" : "normal"
@@ -72,15 +76,35 @@ import os
     let backdrop =
       sanitizedHex(background).map { "html,body{background:\($0)}" }
       ?? "html,body{background:var(--snapshot-background)}"
+    let title: String
+    let layout: String
+    if format == .html {
+      let escapedTitle = documentTitle(fileName)
+        .replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+      title =
+        "<title>\(escapedTitle)</title><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+      layout = """
+        html{scrollbar-width:auto}
+        html::-webkit-scrollbar{display:revert;width:revert;height:revert}
+        html body .snapshot-root{margin:24px auto;max-width:100%}
+        """
+    } else {
+      title = ""
+      layout = """
+        /* Reserve the full viewport for document pixels on every tile. */
+        html{scrollbar-width:none}
+        html::-webkit-scrollbar{display:none}
+        """
+    }
     return """
-      <!doctype html><html data-theme="\(safeTheme)" data-contrast="\(contrast)"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
+      <!doctype html><html data-theme="\(safeTheme)" data-contrast="\(contrast)"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">\(title)<style>
       \(safeCSS)
       \(backdrop)
       html,body{margin:0;display:block;height:auto;overflow:visible}
-      /* Reserve the full viewport for document pixels on every tile. */
-      html{scrollbar-width:none}
-      html::-webkit-scrollbar{display:none}
       html body .snapshot-root{display:block;visibility:visible;position:static;left:auto;top:auto;height:auto;overflow:visible}
+      \(layout)
       </style></head><body>\(html)</body></html>
       """
   }
@@ -94,6 +118,7 @@ import os
     theme: String,
     background: String,
     format: Format = .png,
+    fileName: String? = nil,
     highContrast: Bool = false,
     directory: URL? = nil, host: NSView? = nil
   ) async -> String {
@@ -114,7 +139,8 @@ import os
       }
     }
     let document = Self.snapshotDocument(
-      html: html, css: css, theme: theme, background: background, highContrast: highContrast)
+      html: html, css: css, theme: theme, background: background, format: format,
+      fileName: fileName, highContrast: highContrast)
     do {
       let data: Data
       if format == .html {
@@ -127,6 +153,15 @@ import os
         let view = ensureCanvas(width: width, height: min(height, viewportHeight), host: host)
         guard await load(document, in: view) else { return #"{"status":"failed"}"# }
         if format == .pdf {
+          _ = try await view.callAsyncJavaScript(
+            """
+            await Promise.allSettled(Array.from(document.images, image => {
+              image.loading = "eager";
+              return image.decode();
+            }));
+            await document.fonts.ready;
+            return document.documentElement.offsetHeight;
+            """, arguments: [:], in: nil, contentWorld: .defaultClient)
           let configuration = WKPDFConfiguration()
           configuration.rect = CGRect(x: 0, y: 0, width: width, height: height)
           data = try await view.pdf(configuration: configuration)
@@ -140,7 +175,9 @@ import os
       }
       let folder =
         directory ?? FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
-      let file = Self.destination(directory: folder, now: Date(), format: format) {
+      let file = Self.destination(
+        directory: folder, now: Date(), format: format, fileName: fileName
+      ) {
         FileManager.default.fileExists(atPath: $0)
       }
       try data.write(to: file, options: .atomic)
@@ -290,5 +327,13 @@ import os
       return nil
     }
     return trimmed
+  }
+
+  private static func documentTitle(_ fileName: String?) -> String {
+    guard let fileName, !fileName.contains("\0") else { return Strings.documentExportFileName }
+    let component = (fileName as NSString).lastPathComponent
+    let stem = (component as NSString).deletingPathExtension
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return stem.isEmpty ? Strings.documentExportFileName : stem
   }
 }

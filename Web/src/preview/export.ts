@@ -6,7 +6,7 @@ export type PreviewExportFormat = "png" | "pdf" | "html";
 
 export type PreviewExportTarget = Pick<
   PageShell,
-  "kind" | "preview" | "content" | "info" | "updateInfo"
+  "kind" | "preview" | "content" | "info" | "updateInfo" | "fileName"
 >;
 export function imageDimensions(
   width: number,
@@ -87,6 +87,7 @@ export async function exportPreview(
       format,
       contrast,
       page: shell.kind,
+      fileName: format === "png" ? null : shell.fileName,
       width,
       height,
       html: root.outerHTML,
