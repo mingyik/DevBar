@@ -11,10 +11,11 @@
   border: var(--stroke-hairline) solid var(--markdown-table-line);
   width: 100%;
   table-layout: auto;
+  font-size: 0.93em;
 }
 .prose th,
 .prose td {
-  padding: 6px 10px;
+  padding: 5px 10px;
   vertical-align: middle;
   border: var(--stroke-hairline) solid var(--markdown-table-line);
   white-space: normal;

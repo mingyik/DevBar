@@ -10,6 +10,9 @@
 .prose.large {
   font-size: var(--font-body-large);
 }
+:root[data-theme="dark"] .prose {
+  -webkit-font-smoothing: antialiased;
+}
 .prose > :first-child {
   margin-top: 0;
 }
@@ -19,33 +22,33 @@
 .prose blockquote {
   margin: 0.75em 0;
 }
+.prose li + li {
+  margin-top: 0.25em;
+}
 .prose h1,
 .prose h2,
 .prose h3,
 .prose h4,
 .prose h5,
 .prose h6 {
-  margin: 1.2em 0 0.55em;
-  line-height: 1.4;
+  margin: 1.25em 0 0.55em;
+  line-height: 1.38;
+  font-weight: 600;
   color: var(--markdown-text-heading);
 }
 .prose h1 {
-  font-size: 1.35em;
-  font-weight: 700;
+  font-size: 1.6em;
 }
 .prose h2 {
-  font-size: 1.18em;
-  font-weight: 650;
+  font-size: 1.28em;
 }
 .prose h3 {
-  font-size: 1.05em;
-  font-weight: 600;
+  font-size: 1.1em;
 }
 .prose h4,
 .prose h5,
 .prose h6 {
   font-size: 1em;
-  font-weight: 600;
 }
 .prose h1,
 .prose h2 {
@@ -62,7 +65,7 @@
   text-decoration-thickness: var(--stroke-strong);
 }
 .prose blockquote {
-  border-left: 4px solid var(--markdown-quote-border);
+  border-left: 3px solid var(--markdown-quote-border);
   color: var(--markdown-preview-quote);
   padding-left: 0.9em;
   margin-left: 0;
@@ -70,7 +73,7 @@
 }
 .prose hr {
   border: 0;
-  border-top: 4px solid var(--markdown-line);
+  border-top: var(--stroke-strong) solid var(--markdown-line);
   margin: 1.2em 0;
 }
 .prose li::marker {
@@ -78,6 +81,7 @@
 }
 .prose strong {
   color: var(--markdown-text-strong);
+  font-weight: 600;
 }
 .prose em {
   color: var(--markdown-text-emphasis);
@@ -103,30 +107,38 @@
   list-style: none;
 }
 .prose .task-list-item-checkbox {
+  --task-check-accent: color-mix(
+    in srgb,
+    var(--markdown-text-heading) 45%,
+    var(--markdown-text-link)
+  );
   appearance: none;
-  width: 1em;
-  height: 1em;
-  margin: 0 0.5em 0 -1.5em;
-  vertical-align: -0.1em;
-  border: var(--stroke-hairline) solid var(--text-secondary);
-  border-radius: var(--radius-inline);
-  background: var(--panel-card);
+  font: inherit;
+  width: 0.95em;
+  height: 0.95em;
+  margin: 0 0.5em 0 -1.45em;
+  vertical-align: -0.15em;
+  border: var(--stroke-strong) solid var(--text-tertiary);
+  border-radius: 3px;
+  background: transparent;
+  box-sizing: border-box;
   opacity: 1;
 }
 .prose .task-list-item-checkbox:checked {
-  background: var(--selection-fill);
+  background: color-mix(in srgb, var(--task-check-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--task-check-accent) 68%, transparent);
   position: relative;
 }
 .prose .task-list-item-checkbox:checked::after {
   content: "";
   position: absolute;
-  width: 0.3em;
-  height: 0.55em;
-  left: 0.3em;
-  top: 0.1em;
-  border: solid var(--selection-text);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
+  width: 0.27em;
+  height: 0.5em;
+  left: 50%;
+  top: 44%;
+  border: solid var(--task-check-accent);
+  border-width: 0 1.6px 1.6px 0;
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 .prose ::selection {
   background: var(--selection-fill);
