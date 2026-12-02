@@ -127,8 +127,11 @@ import os
     }
     let pixels = Self.dimensions(width: width, height: height, page: page)
     if format == .png && pixels == nil { return #"{"status":"tooLarge"}"# }
-    if format == .pdf && (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
-      return #"{"status":"failed"}"#
+    if format == .pdf {
+      guard width.isFinite, height.isFinite, width > 0, height > 0 else {
+        return #"{"status":"failed"}"#
+      }
+      guard height <= 14_400 else { return #"{"status":"pdfTooTall"}"# }
     }
     busy = true
     defer {

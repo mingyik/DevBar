@@ -97,6 +97,8 @@ export async function exportPreview(
     });
     if (result.status === "saved" && typeof result.path === "string") {
       shell.updateInfo();
+    } else if (result.status === "pdfTooTall") {
+      shell.updateInfo(strings.pdfTooTall);
     } else
       shell.updateInfo(
         result.status === "tooLarge"

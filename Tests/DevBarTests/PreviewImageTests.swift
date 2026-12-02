@@ -159,6 +159,7 @@ private let blackPNG =
   #expect(pdf.string?.contains("First paragraph") == true)
   #expect(pdf.string?.contains("Last paragraph") == true)
   let page = try #require(pdf.page(at: 0))
+  #expect(page.bounds(for: .mediaBox).height == 2_500)
   let thumbnail = page.thumbnail(of: CGSize(width: 45, height: 625), for: .mediaBox)
   let tiff = try #require(thumbnail.tiffRepresentation)
   let bitmap = try #require(NSBitmapImageRep(data: tiff))
@@ -168,6 +169,32 @@ private let blackPNG =
   let imagePixel = try #require(bitmap.colorAt(x: 10, y: 505)?.usingColorSpace(.sRGB))
   let imageBackdrop = try #require(bitmap.colorAt(x: 35, y: 505)?.usingColorSpace(.sRGB))
   #expect(imageBackdrop.redComponent - imagePixel.redComponent > 0.5)
+}
+
+@Test @MainActor func markdownPreviewPDFEnforcesTheSinglePageLimit() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let exporter = PreviewImage()
+  let host = NSView()
+  let result = await exporter.export(
+    page: "doc", width: 794, height: 14_400.5,
+    html: "<div class='snapshot-root' style='height:14400.5px'>Document</div>",
+    css: "", theme: "light", background: "", format: .pdf, directory: directory, host: host)
+  let reply = try #require(
+    JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: String])
+  #expect(reply["status"] == "pdfTooTall")
+  #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+
+  let allowed = await exporter.export(
+    page: "doc", width: 794, height: 14_400,
+    html: "<div class='snapshot-root' style='height:14400px'>Document</div>",
+    css: "", theme: "light", background: "", format: .pdf, directory: directory, host: host)
+  let saved = try #require(
+    JSONSerialization.jsonObject(with: Data(allowed.utf8)) as? [String: String])
+  let path = try #require(saved["path"])
+  let pdf = try #require(PDFDocument(url: URL(fileURLWithPath: path)))
+  #expect(pdf.page(at: 0)?.bounds(for: .mediaBox).height == 14_400)
 }
 
 @Test @MainActor func markdownPreviewHTMLKeepsTheThemeAndInlineResourcesWithoutPNGLimits()
