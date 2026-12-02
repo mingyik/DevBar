@@ -569,6 +569,15 @@ import Testing
     )) as? Bool == true)
 }
 
+@MainActor
+private final class SidebarViewportFrames: NSObject {
+  var sizes: [CGSize] = []
+
+  @objc func record(_ notification: Notification) {
+    if let view = notification.object as? NSView { sizes.append(view.frame.size) }
+  }
+}
+
 @MainActor @Test func singleWindowHostsSidebarSplitAndNeverSpawnsAuxiliaryPanels() async throws {
   _ = NSApplication.shared
   let webRoot = URL(fileURLWithPath: #filePath)
@@ -679,34 +688,47 @@ import Testing
     try await Task.sleep(for: .milliseconds(20))
   }
   try await waitForLayoutSettled()
-  let previewFrame = controller.panel.frame
-  controller.panel.setFrameOrigin(
-    CGPoint(x: visible.maxX - previewFrame.width, y: previewFrame.minY))
-  try await Task.sleep(for: .milliseconds(400))
-  let recordedWidth =
-    try await webView.evaluateJavaScript(
-      """
-      (() => {
-        const preview = document.querySelector('#doc .preview');
-        window.__sidebarStableHeading = preview.querySelector('h1');
-        return preview.clientWidth;
-      })()
-      """) as? Int
-  let previewWidth = try #require(recordedWidth)
-  for _ in 0..<2 {
-    controller.model.onToggleDocumentSidebar?()
-    try await Task.sleep(for: .milliseconds(650))
-    let state =
+  let frameRecorder = SidebarViewportFrames()
+  webView.postsFrameChangedNotifications = true
+  NotificationCenter.default.addObserver(
+    frameRecorder, selector: #selector(SidebarViewportFrames.record(_:)),
+    name: NSView.frameDidChangeNotification, object: webView)
+  defer { NotificationCenter.default.removeObserver(frameRecorder) }
+  for x in [visible.maxX - controller.panel.frame.width, visible.minX] {
+    controller.panel.setFrameOrigin(CGPoint(x: x, y: controller.panel.frame.minY))
+    try await waitForLayoutSettled()
+    let originalViewport = controller.panel.convertToScreen(
+      webView.convert(webView.bounds, to: nil))
+    let recordedWidth =
       try await webView.evaluateJavaScript(
         """
         (() => {
           const preview = document.querySelector('#doc .preview');
-          return [preview.clientWidth,
-            Number(!!window.__sidebarStableHeading &&
-              preview.querySelector('h1') === window.__sidebarStableHeading)];
+          window.__sidebarStableHeading = preview.querySelector('h1');
+          return preview.clientWidth;
         })()
-        """) as? [Int]
-    #expect(state == [previewWidth, 1])
+        """) as? Int
+    let previewWidth = try #require(recordedWidth)
+    frameRecorder.sizes.removeAll()
+    for _ in 0..<4 {
+      controller.model.onToggleDocumentSidebar?()
+      try await Task.sleep(for: .milliseconds(45))
+      let state =
+        try await webView.evaluateJavaScript(
+          """
+          (() => {
+            const preview = document.querySelector('#doc .preview');
+            return [preview.clientWidth,
+              Number(!!window.__sidebarStableHeading &&
+                preview.querySelector('h1') === window.__sidebarStableHeading)];
+          })()
+          """) as? [Int]
+      #expect(state == [previewWidth, 1])
+      #expect(
+        controller.panel.convertToScreen(webView.convert(webView.bounds, to: nil))
+          == originalViewport)
+    }
+    #expect(frameRecorder.sizes.allSatisfy { $0 == originalViewport.size })
   }
 
   controller.webHost.setDocumentDisplay("split")
@@ -979,7 +1001,7 @@ import Testing
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
   controller.panel.setFrame(
     CGRect(
-      x: visible.minX, y: controller.panel.frame.minY, width: 420,
+      x: visible.maxX - 420, y: controller.panel.frame.minY, width: 420,
       height: controller.panel.frame.height), display: true)
   controller.model.onToggleDocumentSidebar?()
   #expect(controller.panel.minSize.width >= 420 + controller.model.documentSidebarWidth)

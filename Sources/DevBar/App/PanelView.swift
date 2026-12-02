@@ -28,9 +28,10 @@ struct PanelView: View {
     let _ = theme.increaseContrast
     Group {
       if model.page == .doc && !model.dropActive {
-        HStack(spacing: 0) {
-          documentSidebar(scheme)
+        ZStack(alignment: .leading) {
           mainColumn(scheme)
+            .padding(.leading, model.documentSidebarPresentationWidth)
+          documentSidebar(scheme)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       } else {
@@ -56,6 +57,7 @@ struct PanelView: View {
 
   private func documentSidebar(_ scheme: ColorScheme) -> some View {
     let dividerWidth: CGFloat = 0.7
+    let visibleWidth = model.documentSidebarVisible ? model.documentSidebarWidth : 0
     return HStack(spacing: 0) {
       DocumentSidebarView(
         theme: theme, session: documents, width: max(0, model.documentSidebarWidth - dividerWidth),
@@ -80,9 +82,16 @@ struct PanelView: View {
         .frame(width: dividerWidth)
         .padding(.vertical, 10)
     }
-    .frame(width: model.documentSidebarPresentationWidth, alignment: .leading)
+    .frame(width: visibleWidth, alignment: .leading)
     .frame(maxHeight: .infinity, alignment: .topLeading)
+    .background {
+      if visibleWidth > model.documentSidebarPresentationWidth {
+        DesignTokens.opaqueBackdrop(scheme)
+      }
+    }
     .clipped()
+    .allowsHitTesting(visibleWidth > 0)
+    .accessibilityHidden(visibleWidth == 0)
   }
 
   private func mainColumn(_ scheme: ColorScheme) -> some View {

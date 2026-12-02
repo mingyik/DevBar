@@ -17,6 +17,7 @@ final class PanelController {
   let clipboard: ClipboardController
   let documents: DocumentSession
   private var documentPreviewCustomSize: CGSize?
+  private var documentSidebarOverlap: CGFloat = 0
   private var openGeneration = 0
   private var loadingDocumentID: String?
   private var documentLoadingTimeoutTask: Task<Void, Never>?
@@ -221,8 +222,7 @@ final class PanelController {
         guard let self, self.allowsPreviewResize, self.panel.isVisible, !self.applyingLayout else {
           return
         }
-        let sidebar =
-          self.model.documentSidebarVisible ? self.model.documentSidebarWidth : 0
+        let sidebar = self.model.documentSidebarPresentationWidth
         let contentWidth = max(0, self.panel.frame.width - sidebar)
         self.documentPreviewCustomSize = CGSize(
           width: contentWidth, height: self.panel.frame.height)
@@ -263,7 +263,10 @@ final class PanelController {
     if previous != next {
       windowUserMoved = false
       documentPreviewCustomSize = nil
-      if next != .doc { finishDocumentLoading() }
+      if next != .doc {
+        documentSidebarOverlap = 0
+        finishDocumentLoading()
+      }
     }
     if previous == .clipboard, next != .clipboard { releaseClipboardVisualCaches() }
     if next == .clipboard, clipboard.needsVisualCacheReload {
@@ -665,7 +668,9 @@ final class PanelController {
       if availableWidth > 0 {
         let minimumWidth =
           allowsPreviewResize && model.documentSidebarVisible
-          ? ceil(Self.documentPreviewMinimum.width + PanelLayout.sidebarWidth) : 0
+          ? ceil(
+            Self.documentPreviewMinimum.width
+              + max(0, PanelLayout.sidebarWidth - documentSidebarOverlap)) : 0
         layoutVisible.size.width = min(layoutVisible.width, max(availableWidth, minimumWidth))
       }
     }
@@ -679,7 +684,7 @@ final class PanelController {
       if model.documentSidebarWidth != layout.sidebarWidth {
         model.documentSidebarWidth = layout.sidebarWidth
       }
-      sidebar = model.documentSidebarVisible ? model.documentSidebarWidth : 0
+      sidebar = max(0, layout.sidebarWidth - documentSidebarOverlap)
       if allowsPreviewResize, let custom = documentPreviewCustomSize {
         let customWidth = min(
           layoutVisible.width, ceil(max(Self.documentPreviewMinimum.width, custom.width) + sidebar))
@@ -688,6 +693,7 @@ final class PanelController {
         size = CGSize(width: customWidth, height: customHeight)
       } else {
         size = layout.panelSize
+        size.width -= layout.sidebarWidth - sidebar
       }
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
@@ -774,10 +780,41 @@ final class PanelController {
   }
 
   private func toggleDocumentSidebar() {
-    guard panel.isVisible, model.page == .doc else { return }
+    guard panel.isVisible, model.page == .doc,
+      let screen = panel.screen ?? NSScreen.main
+    else { return }
+    layoutAnimationTask?.cancel()
     documents.pruneMissingRecent()
-    model.documentSidebarVisible.toggle()
-    reposition(animated: false, anchorTrailingEdge: true)
+    let opening = !model.documentSidebarVisible
+    let currentFrame = panel.frame
+    let visible = screen.visibleFrame
+    let sidebarWidth =
+      opening
+      ? PanelLayout.documentPanelSize(
+        enlarged: model.enlarged, split: model.documentSplit, sidebar: true,
+        screenFrame: screen.frame, visibleFrame: visible
+      ).sidebarWidth
+      : 0
+    // Use whatever space exists to the left. The rest overlays the pane without sizing it.
+    let reserved = min(sidebarWidth, max(0, floor(currentFrame.minX - visible.minX)))
+    let change = reserved - model.documentSidebarPresentationWidth
+    let frame = CGRect(
+      x: currentFrame.minX - change, y: currentFrame.minY,
+      width: currentFrame.width + change, height: currentFrame.height)
+    documentSidebarOverlap = sidebarWidth - reserved
+
+    let webView = webHost.webView
+    let mask = webView.autoresizingMask
+    webView.autoresizingMask = []
+    defer { webView.autoresizingMask = mask }
+    var transaction = Transaction()
+    transaction.disablesAnimations = true
+    withTransaction(transaction) {
+      model.documentSidebarWidth = sidebarWidth
+      model.documentSidebarVisible = opening
+      updatePanelResizability(visibleFrame: visible, sidebar: reserved)
+      applyLayout(frame: frame, sidebar: reserved)
+    }
   }
 
   private var sidebarActionInProgress = false
