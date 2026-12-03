@@ -96,13 +96,54 @@ struct ClipboardCardTests {
 
   @Test(arguments: [false, true])
   @MainActor func clipboardCardInterruptsFadeWhenUpdatingContent(showNotice: Bool) async throws {
+    @MainActor final class DismissalClock {
+      private var pauses: [(Duration, CheckedContinuation<Void, Never>)] = []
+      private var stopped = false
+      private var cancelledSleepCompleted = false
+
+      func sleep(for duration: Duration) async throws {
+        guard !stopped else { throw CancellationError() }
+        await withCheckedContinuation { pauses.append((duration, $0)) }
+        cancelledSleepCompleted = cancelledSleepCompleted || Task.isCancelled
+      }
+
+      func waitForPause(afterCancellation: Bool = false) async throws -> Duration {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while (pauses.isEmpty || (afterCancellation && !cancelledSleepCompleted))
+          && ContinuousClock.now < deadline
+        {
+          try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(!afterCancellation || cancelledSleepCompleted)
+        return try #require(pauses.first?.0)
+      }
+
+      func advance() {
+        pauses.removeFirst().1.resume()
+      }
+
+      func stop() {
+        stopped = true
+        let pending = pauses
+        pauses.removeAll()
+        for (_, continuation) in pending { continuation.resume() }
+      }
+    }
+
     _ = NSApplication.shared
-    let card = ClipboardCard(theme: ThemeManager())
-    defer { card.dismiss() }
+    let clock = DismissalClock()
+    let card = ClipboardCard(theme: ThemeManager(), dismissalSleep: clock.sleep(for:))
+    defer {
+      card.dismiss()
+      clock.stop()
+    }
     card.show(
       index: 0, count: 2, title: "第一条", subtitle: "", thumbnail: nil, swatch: nil,
       fileCount: 0, boundary: false)
     try #require(card.panel.isVisible)
+    #expect(try await clock.waitForPause() == .seconds(2))
+    clock.advance()
+    #expect(try await clock.waitForPause() == .milliseconds(200))
 
     let deadline = ContinuousClock.now + .seconds(3)
     while card.panel.alphaValue == 1 && ContinuousClock.now < deadline {
@@ -118,7 +159,10 @@ struct ClipboardCardTests {
         index: 1, count: 2, title: "第二条", subtitle: "", thumbnail: nil, swatch: nil,
         fileCount: 0, boundary: false)
     }
-    try await Task.sleep(for: .milliseconds(250))
+    clock.advance()
+    #expect(
+      try await clock.waitForPause(afterCancellation: true)
+        == (showNotice ? .milliseconds(2300) : .seconds(2)))
     #expect(card.panel.isVisible)
     #expect(card.panel.alphaValue == 1)
     #expect(card.temporaryKeys.isRegistered == !showNotice)

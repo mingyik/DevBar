@@ -26,6 +26,7 @@ import SwiftUI
   private let focusedProcess: () -> pid_t?
   private let caretBounds: (pid_t) async -> CGRect?
   private let mouseLocation: () -> NSPoint
+  private let dismissalSleep: @MainActor (Duration) async throws -> Void
   private var dismissal: Task<Void, Never>?
   private var boundaryFeedback: Task<Void, Never>?
   private(set) var isAuthorizationNoticeVisible = false
@@ -40,12 +41,16 @@ import SwiftUI
         ClipboardCaretLocator.bounds(for: target)
       }.value
     },
-    mouseLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }
+    mouseLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
+    dismissalSleep: @escaping @MainActor (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0)
+    }
   ) {
     self.theme = theme
     self.focusedProcess = focusedProcess
     self.caretBounds = caretBounds
     self.mouseLocation = mouseLocation
+    self.dismissalSleep = dismissalSleep
     panel.level = .popUpMenu
     panel.hidesOnDeactivate = false
     panel.ignoresMouseEvents = true
@@ -138,18 +143,7 @@ import SwiftUI
     let elapsed = started.duration(to: .now).components
     lastShowMilliseconds = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
     if boundary { flashBoundary() }
-    dismissal = Task { [weak self] in
-      try? await Task.sleep(for: Self.visibleDuration)
-      guard !Task.isCancelled, let self else { return }
-      NSAnimationContext.runAnimationGroup(
-        { context in
-          context.duration = 0.2
-          self.panel.animator().alphaValue = 0
-        }, completionHandler: nil)
-      try? await Task.sleep(for: .milliseconds(200))
-      guard !Task.isCancelled else { return }
-      self.dismiss()
-    }
+    scheduleDismissal(after: Self.visibleDuration)
   }
 
   private func positionCard() {
@@ -256,15 +250,19 @@ import SwiftUI
     }
     restoreOpacity()
     panel.orderFrontRegardless()
-    dismissal = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(2300))
+    scheduleDismissal(after: .milliseconds(2300))
+  }
+
+  private func scheduleDismissal(after delay: Duration) {
+    dismissal = Task { [weak self, dismissalSleep] in
+      do { try await dismissalSleep(delay) } catch { return }
       guard !Task.isCancelled, let self else { return }
       NSAnimationContext.runAnimationGroup(
         { context in
           context.duration = 0.2
           self.panel.animator().alphaValue = 0
         }, completionHandler: nil)
-      try? await Task.sleep(for: .milliseconds(200))
+      do { try await dismissalSleep(.milliseconds(200)) } catch { return }
       guard !Task.isCancelled else { return }
       self.dismiss()
     }
