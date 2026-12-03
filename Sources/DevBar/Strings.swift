@@ -94,6 +94,33 @@ enum Strings {
   static let aboutTitle = "关于与开源许可"
   static let quit = "退出 DevBar"
   static func appVersion(_ version: String) -> String { "版本 \(version)" }
+  static let updateCheckButton = "检查更新"
+  static let updateWindowTitle = "软件更新"
+  static let updateChecking = "正在检查更新…"
+  static func updateUpToDate(_ version: String) -> String { "当前已是最新版本（v\(version)）" }
+  static func updateAvailableTitle(_ version: String) -> String { "发现新版本 v\(version)" }
+  static func updateVersionCompare(_ current: String, _ latest: String) -> String {
+    "当前版本 v\(current)，最新版本 v\(latest)"
+  }
+  static let updateNoNotes = "本次更新未附带详细说明。"
+  static let updateDownloadButton = "下载更新"
+  static let updateDownloading = "正在下载更新…"
+  static let updateVerifying = "正在校验安装包…"
+  static let updateReadyHint = "更新已就绪，重启后将自动完成安装。"
+  static let updateRestartButton = "重启并安装"
+  static let updateInstalling = "正在重启更新…"
+  static let updateLaterButton = "稍后"
+  static let updateCloseButton = "关闭"
+  static let updateRetryButton = "重试"
+  static let updateOpenReleasePage = "打开发布页"
+  static let updateCheckFailed = "检查更新失败，请检查网络后重试。"
+  static let updateDownloadFailed = "下载更新失败，请重试或前往发布页手动下载。"
+  static let updateExtractFailed = "解压更新包失败。"
+  static let updateVerifyFailed = "更新包校验失败，未安装。"
+  static let updateSignatureFailed = "更新包签名校验未通过，已取消安装。"
+  static let updateTeamMismatch = "新版本签名证书与当前应用不一致，请前往发布页手动安装。"
+  static let updateInstallNotWritable = "当前应用目录不可写，请将 DevBar 移至「应用程序」文件夹后重试。"
+  static let updateInstallFailed = "启动更新程序失败，请重试。"
   static let settingsPage = "设置"
   static let clipboardPlaceholder = "最近的剪贴板会列在这里。"
   static let toolsPlaceholder = "工具页稍后在这里打开。"

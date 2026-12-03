@@ -14,6 +14,7 @@ struct PanelView: View {
   var clipboard: ClipboardController
   @Bindable var storage: StorageSettings
   @Bindable var documents: DocumentSession
+  @Bindable var updater: AppUpdater
   @State private var draggedPage: PanelModel.Page?
   @State private var pageFrames: [PanelModel.Page: CGRect] = [:]
   @State private var pageDragLocation: CGPoint?
@@ -401,16 +402,30 @@ struct PanelView: View {
               }
             }
           }
-          VStack(alignment: .leading, spacing: 6) {
-            Text(Strings.aboutBody)
-            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-              as? String
-            {
-              Text(Strings.appVersion(version))
+          Rectangle().fill(DesignTokens.lineDivider(scheme)).frame(height: 0.5)
+          HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(Strings.appVersion(updater.currentVersion))
+                .font(.system(size: 13))
+              Text(Strings.aboutBody)
+                .font(.system(size: 11))
+                .foregroundStyle(DesignTokens.textSecondary(scheme))
             }
+            Spacer(minLength: 12)
+            Button {
+              model.onCheckUpdates?()
+            } label: {
+              HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                  .devbarIconColor(scheme)
+                  .font(.system(size: 12))
+                Text(Strings.updateCheckButton)
+              }
+              .font(.system(size: 12))
+              .frame(width: SettingsControlLayout.width, height: 30)
+            }
+            .buttonStyle(DevBarSurfaceButtonStyle(scheme: scheme))
           }
-          .font(.system(size: 11))
-          .foregroundStyle(DesignTokens.textSecondary(scheme))
         }.foregroundStyle(DesignTokens.textPrimary(scheme))
           .frame(maxWidth: .infinity, alignment: .leading)
           .coordinateSpace(name: "page-order")

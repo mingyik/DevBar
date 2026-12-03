@@ -103,6 +103,7 @@ final class PanelModel {
   @ObservationIgnored var onOpenDocumentDraft: ((String) -> Void)?
   @ObservationIgnored var onNewDocument: (() -> Void)?
   @ObservationIgnored var onPickDocument: (() -> Void)?
+  @ObservationIgnored var onCheckUpdates: (() -> Void)?
   @ObservationIgnored private var toastDismissTask: Task<Void, Never>?
   var toast = "" {
     didSet {

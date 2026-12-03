@@ -14,8 +14,10 @@ final class PanelController {
   let panel: DevBarPanel
   let webHost: WebHost
   let storage = StorageSettings()
+  let updater = AppUpdater()
   let clipboard: ClipboardController
   let documents: DocumentSession
+  private var updateWindow: UpdateWindowController?
   private var documentPreviewCustomSize: CGSize?
   private var documentSidebarOverlap: CGFloat = 0
   private var openGeneration = 0
@@ -92,8 +94,9 @@ final class PanelController {
     host = NSHostingView(
       rootView: PanelView(
         model: model, theme: theme, webHost: webHost, clipboard: clipboard, storage: storage,
-        documents: documents))
+        documents: documents, updater: updater))
     storage.clipboard = clipboard
+    model.onCheckUpdates = { [weak self] in self?.presentUpdateCheck() }
     model.onToggleDocumentSidebar = { [weak self] in self?.toggleDocumentSidebar() }
     model.onOpenDocument = { [weak self] url in
       Task { await self?.openDocument(url) }
@@ -708,6 +711,14 @@ final class PanelController {
           width: size.width,
           height: size.height),
         in: layoutVisible)
+    } else if [.doc, .json].contains(model.page), !model.dropActive {
+      frame = PanelLayout.clamp(
+        CGRect(
+          x: layoutVisible.midX - size.width / 2,
+          y: layoutVisible.midY - size.height / 2,
+          width: size.width,
+          height: size.height),
+        in: layoutVisible)
     } else {
       frame = PanelLayout.frame(
         iconCenterX: placed.centerX, menuBarBottomY: placed.menuBottom,
@@ -1283,6 +1294,18 @@ final class PanelController {
     case .unsupported: .unsupportedType
     case .unreadable: .unreadable
     }
+  }
+
+  func presentUpdateCheck() {
+    let controller = updateWindow ?? UpdateWindowController(updater: updater, theme: theme)
+    updateWindow = controller
+    switch updater.state {
+    case .idle, .upToDate, .failed:
+      updater.checkForUpdates()
+    case .checking, .available, .downloading, .verifying, .readyToInstall, .installing:
+      break
+    }
+    controller.present()
   }
 
   private func milliseconds(_ elapsed: Duration) -> Double {
