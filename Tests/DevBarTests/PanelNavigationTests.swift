@@ -886,6 +886,48 @@ private final class SidebarViewportFrames: NSObject {
   #expect(model.documentSplitButtonTarget == "preview")
 }
 
+@MainActor @Test func jsonPanelResizesFromTheBottomRightAndResetsOnPageChange() throws {
+  _ = NSApplication.shared
+  let suite = "devbar.json.resize.\(UUID())"
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), defaults: defaults, startClipboardMonitoring: false)
+  controller.model.autoImport = false
+  controller.model.page = .json
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  let panel = controller.panel
+  let original = panel.frame
+  let chrome = try #require(panel.contentView as? PanelContentView)
+  try #require(panel.allowsCornerResize)
+  try #require(chrome.resizeCornerRect != nil)
+  #expect(!panel.styleMask.contains(.resizable))
+  let grip = CGPoint(x: original.maxX - 17, y: original.minY + 17)
+  let target = CGPoint(x: grip.x + 35, y: grip.y + 30)
+  for (type, point) in [
+    (NSEvent.EventType.leftMouseDown, grip), (.leftMouseDragged, target), (.leftMouseUp, target),
+  ] {
+    let event = try #require(
+      NSEvent.mouseEvent(
+        with: type, location: panel.convertPoint(fromScreen: point), modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    panel.sendEvent(event)
+  }
+  #expect(panel.frame.minX == original.minX)
+  #expect(panel.frame.maxY == original.maxY)
+  #expect(panel.frame.width == original.width + 35)
+  #expect(panel.frame.height == original.height - 30)
+
+  controller.model.page = .qr
+  #expect(chrome.resizeCornerRect == nil)
+  controller.model.page = .json
+  #expect(panel.frame.size == original.size)
+  #expect(chrome.resizeCornerRect != nil)
+}
+
 @MainActor @Test func markdownPreviewResizeEnablesResizableAndResetsOnModeSwitch() async throws {
   _ = NSApplication.shared
   let suite = "devbar.doc.resize.\(UUID())"

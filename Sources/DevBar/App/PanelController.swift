@@ -7,7 +7,7 @@ import os
 
 @MainActor
 final class PanelController {
-  private static let documentPreviewMinimum = CGSize(width: 420, height: 360)
+  private static let cornerResizeMinimum = CGSize(width: 420, height: 360)
   lazy var capture = CaptureCoordinator(panel: self)
   let model: PanelModel
   let theme: ThemeManager
@@ -18,6 +18,7 @@ final class PanelController {
   let clipboard: ClipboardController
   let documents: DocumentSession
   private var updateWindow: UpdateWindowController?
+  private var jsonCustomSize: CGSize?
   private var documentPreviewCustomSize: CGSize?
   private var documentSidebarOverlap: CGFloat = 0
   private var openGeneration = 0
@@ -222,13 +223,17 @@ final class PanelController {
       forName: NSWindow.didResizeNotification, object: panel, queue: nil
     ) { [weak self] _ in
       MainActor.assumeIsolated {
-        guard let self, self.allowsPreviewResize, self.panel.isVisible, !self.applyingLayout else {
+        guard let self, self.allowsPanelCornerResize, self.panel.isVisible, !self.applyingLayout
+        else {
           return
         }
-        let sidebar = self.model.documentSidebarPresentationWidth
-        let contentWidth = max(0, self.panel.frame.width - sidebar)
-        self.documentPreviewCustomSize = CGSize(
-          width: contentWidth, height: self.panel.frame.height)
+        if self.model.page == .json {
+          self.jsonCustomSize = self.panel.frame.size
+        } else {
+          let sidebar = self.model.documentSidebarPresentationWidth
+          self.documentPreviewCustomSize = CGSize(
+            width: max(0, self.panel.frame.width - sidebar), height: self.panel.frame.height)
+        }
         self.windowUserMoved = true
         // AppKit has resized the host. Lay out its WebView before drawing this frame.
         self.host.layoutSubtreeIfNeeded()
@@ -250,14 +255,18 @@ final class PanelController {
     model.page == .doc && !model.dropActive && model.documentDisplay == "preview"
   }
 
+  private var allowsPanelCornerResize: Bool {
+    (model.page == .json && !model.dropActive) || allowsPreviewResize
+  }
+
   private func updatePanelResizability(visibleFrame: CGRect, sidebar: CGFloat) {
-    // Keep AppKit edge resizing disabled. The preview has a single custom corner.
-    panel.allowsCornerResize = allowsPreviewResize
-    if allowsPreviewResize {
+    // Keep AppKit edge resizing disabled and use the custom corner.
+    panel.allowsCornerResize = allowsPanelCornerResize
+    if allowsPanelCornerResize {
       panel.maxSize = visibleFrame.size
       panel.minSize = CGSize(
-        width: min(floor(visibleFrame.width), ceil(Self.documentPreviewMinimum.width + sidebar)),
-        height: min(visibleFrame.height, Self.documentPreviewMinimum.height))
+        width: min(floor(visibleFrame.width), ceil(Self.cornerResizeMinimum.width + sidebar)),
+        height: min(visibleFrame.height, Self.cornerResizeMinimum.height))
     }
   }
 
@@ -265,6 +274,7 @@ final class PanelController {
     panel.isMovableByWindowBackground = [.doc, .json].contains(next)
     if previous != next {
       windowUserMoved = false
+      jsonCustomSize = nil
       documentPreviewCustomSize = nil
       if next != .doc {
         documentSidebarOverlap = 0
@@ -346,6 +356,7 @@ final class PanelController {
   private func finishDismiss() {
     layoutAnimationTask?.cancel()
     finishDocumentLoading()
+    jsonCustomSize = nil
     documentPreviewCustomSize = nil
     panel.orderOut(nil)
     previewHideTask?.cancel()
@@ -672,7 +683,7 @@ final class PanelController {
         let minimumWidth =
           allowsPreviewResize && model.documentSidebarVisible
           ? ceil(
-            Self.documentPreviewMinimum.width
+            Self.cornerResizeMinimum.width
               + max(0, PanelLayout.sidebarWidth - documentSidebarOverlap)) : 0
         layoutVisible.size.width = min(layoutVisible.width, max(availableWidth, minimumWidth))
       }
@@ -690,14 +701,16 @@ final class PanelController {
       sidebar = max(0, layout.sidebarWidth - documentSidebarOverlap)
       if allowsPreviewResize, let custom = documentPreviewCustomSize {
         let customWidth = min(
-          layoutVisible.width, ceil(max(Self.documentPreviewMinimum.width, custom.width) + sidebar))
+          layoutVisible.width, ceil(max(Self.cornerResizeMinimum.width, custom.width) + sidebar))
         let customHeight = min(
-          layoutVisible.height, max(Self.documentPreviewMinimum.height, custom.height))
+          layoutVisible.height, max(Self.cornerResizeMinimum.height, custom.height))
         size = CGSize(width: customWidth, height: customHeight)
       } else {
         size = layout.panelSize
         size.width -= layout.sidebarWidth - sidebar
       }
+    } else if model.page == .json, !model.dropActive, let jsonCustomSize {
+      size = jsonCustomSize
     } else if model.showsEnlarge, model.enlarged, !model.dropActive {
       size.height = floor(layoutVisible.height * 4 / 5)
     }
@@ -725,7 +738,7 @@ final class PanelController {
         size: size, visibleFrame: layoutVisible)
     }
     layoutAnimationTask?.cancel()
-    let meetsResizeMinimum = !allowsPreviewResize || panel.frame.width >= panel.minSize.width
+    let meetsResizeMinimum = !allowsPanelCornerResize || panel.frame.width >= panel.minSize.width
     guard animated, meetsResizeMinimum, panel.isVisible,
       !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
       panel.frame != frame || model.documentSidebarPresentationWidth != sidebar
