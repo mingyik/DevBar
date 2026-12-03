@@ -610,12 +610,12 @@ body {
   padding: 4px;
   border: var(--stroke-hairline) solid var(--line-border);
   border-radius: var(--radius-small);
-  background: var(--panel-base);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--panel-glassTint);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   color: var(--text-primary);
   box-shadow:
-    0 6px 20px -4px var(--line-divider),
+    0 4px 16px -4px var(--line-divider),
     inset 0 0.5px 0 var(--panel-raised);
 }
 #doc .doc-export-menu:focus {
