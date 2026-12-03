@@ -619,8 +619,8 @@ body {
 }
 :root[data-theme="dark"] #doc .doc-export-menu {
   box-shadow:
-    0 10px 28px -4px var(--panel-base),
-    0 2px 8px -1px var(--panel-inset),
+    0 0 18px -2px var(--line-divider),
+    0 2px 8px -1px var(--line-border),
     inset 0 0.5px 0 var(--panel-raised);
 }
 #doc .doc-export-menu:focus {
