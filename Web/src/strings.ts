@@ -16,7 +16,7 @@ export const strings = {
   exportDocument: "导出",
   exportPDF: "PDF",
   exportHTML: "HTML",
-  exportPNG: "图片（PNG）",
+  exportPNG: "IMAGE",
   exportFailed: "导出失败",
   exportImage: "截全预览图",
   escape: "转义",

@@ -773,7 +773,7 @@ private final class SidebarViewportFrames: NSObject {
       return content.classList.contains('split') && editorActions === null
         && content.querySelector('.icon-save') === null
         && clear !== null && image !== null && reading === null
-        && menuOpens && !firstFocused && formats === 'PDF,HTML,图片（PNG）'
+        && menuOpens && !firstFocused && formats === 'PDF,HTML,IMAGE'
         && getComputedStyle(toolbar).display === 'none'
         && getComputedStyle(content.querySelector('.file-label')).display === 'none'
         && getComputedStyle(clear).display === 'flex'
