@@ -87,7 +87,10 @@ enum ShortcutActions {
   }
 
   static func handleCycleOlder(panel: PanelController, board: NSPasteboard = .general) {
-    guard !panel.panel.isVisible else { return }
+    if panel.panel.isVisible {
+      guard panel.model.page == .clipboard else { return }
+      panel.dismiss()
+    }
     panel.clipboard.cycle(older: true, board: board)
   }
 
