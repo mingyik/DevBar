@@ -136,8 +136,8 @@
   height: 0.5em;
   left: 50%;
   top: 44%;
-  border: solid var(--task-check-accent);
-  border-width: 0 1.6px 1.6px 0;
+  border-right: 1.6px solid var(--task-check-accent);
+  border-bottom: 1.6px solid var(--task-check-accent);
   transform: translate(-50%, -50%) rotate(45deg);
 }
 .prose ::selection {

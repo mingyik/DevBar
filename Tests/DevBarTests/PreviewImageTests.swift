@@ -493,6 +493,22 @@ private let blackPNG =
     try await Task.sleep(for: .milliseconds(25))
   }
   let markup = try #require(image)
+  let checkmarkRule =
+    (try? await controller.webHost.webView.evaluateJavaScript(
+      """
+      (() => {
+        for (const sheet of document.styleSheets) {
+          for (const rule of sheet.cssRules) {
+            if (rule.cssText.includes("task-list-item-checkbox:checked::after")) return rule.cssText;
+          }
+        }
+        return null;
+      })()
+      """
+    )) as? String
+  let afterRule = try #require(checkmarkRule)
+  #expect(!afterRule.contains("border-right-color: ;"))
+  #expect(afterRule.contains("border-right:") && afterRule.contains("border-bottom:"))
   let exporter = PreviewImage()
   exporter.writesClipboard = false
   let result = await exporter.export(
