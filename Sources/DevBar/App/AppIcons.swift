@@ -40,4 +40,18 @@ import AppKit
     image.isTemplate = true
     return image
   }
+
+  static var updateLogo: NSImage {
+    let installed = Bundle.main.resourceURL?.appending(path: "DevBar_DevBar.bundle")
+    let resources = installed.flatMap(Bundle.init(url:)) ?? Bundle.module
+    let url = resources.url(
+      forResource: "logo", withExtension: "svg",
+      subdirectory: "Assets.xcassets/UpdateLogo.imageset")
+    let image =
+      url.flatMap { NSImage(contentsOf: $0) }
+      ?? NSApp.applicationIconImage
+      ?? NSImage(size: NSSize(width: 44, height: 44))
+    image.isTemplate = false
+    return image
+  }
 }

@@ -81,11 +81,10 @@ private struct UpdateDialogView: View {
 
   private func header(_ scheme: ColorScheme) -> some View {
     HStack(alignment: .center, spacing: 12) {
-      if let icon = NSApp.applicationIconImage {
-        Image(nsImage: icon)
-          .resizable()
-          .frame(width: 44, height: 44)
-      }
+      Image(nsImage: AppIcons.updateLogo)
+        .resizable()
+        .aspectRatio(contentMode: .fit)
+        .frame(width: 42, height: 42)
       VStack(alignment: .leading, spacing: 3) {
         Text(headerTitle)
           .font(.system(size: 15, weight: .semibold))
