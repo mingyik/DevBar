@@ -614,6 +614,9 @@ body {
   color: var(--text-primary);
   box-shadow: 0 4px 16px -4px var(--line-divider);
 }
+#doc .doc-export-menu:focus {
+  outline: none;
+}
 #doc .doc-export-item {
   display: block;
   width: 100%;
@@ -625,6 +628,12 @@ body {
   font: inherit;
   font-size: 13px;
   text-align: left;
+}
+#doc .doc-export-item:hover:not(:disabled) {
+  box-shadow: none;
+}
+#doc .doc-export-item:focus-visible {
+  outline: none;
 }
 #doc .doc-export-item:hover,
 #doc .doc-export-item:focus-visible {

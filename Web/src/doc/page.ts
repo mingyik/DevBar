@@ -118,6 +118,7 @@ export class DocPage {
     this.exportButton.setAttribute("aria-haspopup", "menu");
     this.exportButton.setAttribute("popovertarget", "doc-export-menu");
     this.exportMenu.id = "doc-export-menu";
+    this.exportMenu.tabIndex = -1;
     this.exportMenu.setAttribute("popover", "auto");
     this.exportMenu.setAttribute("role", "menu");
     this.exportMenu.setAttribute("aria-label", strings.exportDocument);
@@ -136,12 +137,16 @@ export class DocPage {
       };
       return button;
     });
-    entries[0].autofocus = true;
     this.exportMenu.append(...entries);
     this.exportMenu.addEventListener("beforetoggle", () => {
       const anchor = this.previewActions.getBoundingClientRect();
       this.exportMenu.style.right = `${window.innerWidth - anchor.right}px`;
       this.exportMenu.style.bottom = `${window.innerHeight - anchor.top + 6}px`;
+    });
+    this.exportMenu.addEventListener("toggle", () => {
+      if (this.exportMenu.matches(":popover-open")) {
+        this.exportMenu.focus({ preventScroll: true });
+      }
     });
     this.exportMenu.addEventListener("keydown", (event) => {
       const index = entries.findIndex(
