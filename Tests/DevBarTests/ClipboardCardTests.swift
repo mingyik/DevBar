@@ -102,6 +102,7 @@ struct ClipboardCardTests {
     card.show(
       index: 0, count: 2, title: "第一条", subtitle: "", thumbnail: nil, swatch: nil,
       fileCount: 0, boundary: false)
+    try #require(card.panel.isVisible)
 
     let deadline = ContinuousClock.now + .seconds(3)
     while card.panel.alphaValue == 1 && ContinuousClock.now < deadline {
@@ -501,6 +502,13 @@ struct ClipboardCardTests {
   }
 
   @Test @MainActor func cycleShortcutReplacesVisiblePastePanelWithFloatingCard() async throws {
+    struct EmptyPasteboardReader: PasteboardReading {
+      func metadata() -> PasteboardMetadata {
+        PasteboardMetadata(count: 0, types: [], access: .allow)
+      }
+      func read() -> [ClipboardPayload] { [] }
+    }
+
     _ = NSApplication.shared
     let suite = "devbar.cycle-shortcut.\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
@@ -511,7 +519,9 @@ struct ClipboardCardTests {
       theme: ThemeManager(defaults: defaults),
       defaults: defaults,
       clipboardDirectory: dir,
+      clipboardReader: EmptyPasteboardReader(),
       startClipboardMonitoring: false)
+    controller.model.autoImport = false
     let first = [
       ClipboardPayload(
         type: NSPasteboard.PasteboardType.string.rawValue, data: Data("first".utf8))
@@ -524,6 +534,7 @@ struct ClipboardCardTests {
     await controller.clipboard.record(ClipboardCapture(payloads: second)!, source: nil)
     await controller.clipboard.restoreVisualCaches()
     let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
     controller.model.page = .clipboard
     controller.show(anchor: nil, activateApplication: false)
     defer {
