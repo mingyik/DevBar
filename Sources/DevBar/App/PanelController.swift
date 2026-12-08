@@ -206,6 +206,11 @@ final class PanelController {
       self.webHost.saveCurrentDocument(needsLocation: self.documents.url == nil)
       return true
     }
+    panel.onDocumentNew = { [weak self] in
+      guard let self, self.model.page == .doc else { return false }
+      self.model.onNewDocument?()
+      return true
+    }
     panel.onCyclePage = { [weak self] backwards in
       self?.model.cyclePage(backwards: backwards)
     }

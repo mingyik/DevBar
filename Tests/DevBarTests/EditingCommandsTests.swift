@@ -42,6 +42,26 @@ import Testing
   #expect(closed == 1)
 }
 
+@MainActor @Test func commandNInvokesDocumentNewOnlyWhenHandled() {
+  _ = NSApplication.shared
+  let panel = DevBarPanel()
+  var invoked = 0
+  var documentPage = true
+  panel.onDocumentNew = {
+    guard documentPage else { return false }
+    invoked += 1
+    return true
+  }
+  let event = NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+    windowNumber: panel.windowNumber, context: nil, characters: "n",
+    charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45)!
+  #expect(panel.performKeyEquivalent(with: event))
+  documentPage = false
+  #expect(!panel.performKeyEquivalent(with: event))
+  #expect(invoked == 1)
+}
+
 @MainActor private final class ArrowConsumingResponder: NSResponder {
   var consumed = 0
   override var acceptsFirstResponder: Bool { true }

@@ -23,6 +23,7 @@ final class DevBarPanel: NSPanel {
   }
   var onDocumentMode: (() -> Bool)?
   var onDocumentSave: (() -> Bool)?
+  var onDocumentNew: (() -> Bool)?
   var globalCycleOwnsShiftD: (() -> Bool)?
   var onCyclePage: ((Bool) -> Void)?
   var onClipboardKey: ((UInt16) -> Bool)?
@@ -111,6 +112,9 @@ final class DevBarPanel: NSPanel {
 
   private func handle(_ event: NSEvent) -> Bool {
     let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+    if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "n" {
+      return onDocumentNew?() ?? false
+    }
     if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "s" {
       return onDocumentSave?() ?? false
     }
