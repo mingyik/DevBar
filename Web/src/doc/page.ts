@@ -68,6 +68,7 @@ export class DocPage {
   private released = false;
   private layoutReadyAt = 0;
   private scrollSource: "editor" | "preview" | null = null;
+  private previewScrollBlocks = 0;
   private pending: Promise<void> = Promise.resolve();
   private toggle: HTMLButtonElement;
   private clearButton: HTMLButtonElement;
@@ -247,6 +248,11 @@ export class DocPage {
   }
   private syncSplitScroll(origin: "editor" | "preview") {
     if (this.display !== "split") return;
+    if (
+      origin === "preview" &&
+      (this.shell.view.hasFocus || this.previewScrollBlocks > 0)
+    )
+      return;
     if (this.scrollSource && this.scrollSource !== origin) return;
     const from =
       origin === "editor" ? this.shell.view.scrollDOM : this.shell.preview;
@@ -260,6 +266,17 @@ export class DocPage {
     requestAnimationFrame(() => {
       if (this.scrollSource === origin) this.scrollSource = null;
     });
+  }
+  private blockPreviewScroll() {
+    this.previewScrollBlocks++;
+    return () => {
+      // Layout may queue a scroll event after the first frame callback.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          this.previewScrollBlocks--;
+        });
+      });
+    };
   }
   private setMode(mode: DocMode) {
     this.mode = mode;
@@ -327,7 +344,9 @@ export class DocPage {
     this.savedText = savedText ?? text;
     this.documentID = documentId;
     this.renderKey = "";
+    const finishClearingPreview = this.blockPreviewScroll();
     clearDocumentPreview(this.shell.preview);
+    finishClearingPreview();
     this.shell.preview.classList.toggle(
       "document-preview-rendering",
       this.shell.preview.classList.contains("document-preview-pending"),
@@ -589,6 +608,7 @@ export class DocPage {
     if (key === this.renderKey) return this.pending;
     this.renderKey = key;
     const documentId = this.documentID;
+    const finishRenderingPreview = this.blockPreviewScroll();
     this.pending = renderDocument(this.shell.preview, this.text(), {
       theme: this.theme(),
       mode: this.mode,
@@ -617,7 +637,8 @@ export class DocPage {
       .catch(() => {
         this.renderKey = "";
         this.shell.updateInfo(strings.previewFailed);
-      });
+      })
+      .finally(finishRenderingPreview);
     return this.pending;
   }
   refresh() {

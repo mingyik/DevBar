@@ -1,0 +1,131 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { renderDocument } from "../src/doc/document";
+import { DocPage } from "../src/doc/page";
+
+vi.mock("../src/doc/document", () => ({
+  renderDocument: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function splitPage(focused = false) {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    frames.push(callback),
+  );
+  vi.stubGlobal("document", { documentElement: { dataset: {} } });
+  const editor = { scrollHeight: 500, clientHeight: 100, scrollTop: 0 };
+  const preview = {
+    scrollHeight: 900,
+    clientHeight: 100,
+    scrollTop: 0,
+    classList: { toggle: () => {} },
+    querySelectorAll: () => [],
+  };
+  const view = { hasFocus: focused, scrollDOM: editor };
+  // Exercise the page's scroll and rendering methods without constructing CodeMirror.
+  const page = Object.assign(Object.create(DocPage.prototype), {
+    display: "split",
+    layoutReadyAt: 0,
+    previewAllowed: true,
+    locked: true,
+    mode: "markdown",
+    renderKey: "",
+    previewScrollBlocks: 0,
+    shell: { view, preview, text: "# Heading" },
+    text: () => "# Heading",
+  }) as DocPage;
+  const nextFrame = () => {
+    for (const callback of frames.splice(0)) callback(0);
+  };
+  return { page, editor, preview, nextFrame };
+}
+
+it("does not scroll the focused editor from the preview", () => {
+  const { page, editor, preview } = splitPage(true);
+  editor.scrollTop = 100;
+  preview.scrollTop = 600;
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(100);
+});
+
+it("scrolls the preview from the focused editor", () => {
+  const { page, editor, preview } = splitPage(true);
+  editor.scrollTop = 100;
+  page["syncSplitScroll"]("editor");
+  expect(preview.scrollTop).toBe(200);
+});
+
+it("syncs both ways when the editor does not have focus", () => {
+  const { page, editor, preview, nextFrame } = splitPage();
+  editor.scrollTop = 100;
+  page["syncSplitScroll"]("editor");
+  expect(preview.scrollTop).toBe(200);
+  nextFrame();
+  preview.scrollTop = 600;
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(300);
+});
+
+it("blocks preview scrolls during rendering and through the next frame", async () => {
+  const { page, editor, preview, nextFrame } = splitPage();
+  const work = deferred();
+  vi.mocked(renderDocument).mockReturnValue(work.promise);
+  const rendering = page.render();
+  preview.scrollTop = 600;
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(0);
+  editor.scrollTop = 100;
+  page["syncSplitScroll"]("editor");
+  expect(preview.scrollTop).toBe(200);
+  nextFrame();
+
+  work.resolve();
+  await rendering;
+  nextFrame();
+  preview.scrollTop = 400;
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(100);
+  nextFrame();
+
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(200);
+});
+
+it("keeps reverse scrolling blocked until overlapping renders have settled", async () => {
+  const { page, editor, preview, nextFrame } = splitPage();
+  const old = deferred();
+  const next = deferred();
+  vi.mocked(renderDocument)
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(next.promise);
+  const firstRender = page.render();
+  Object.assign(page.shell, { text: "# Updated" });
+  const secondRender = page.render();
+  next.resolve();
+  await secondRender;
+  nextFrame();
+  nextFrame();
+
+  preview.scrollTop = 600;
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(0);
+
+  old.resolve();
+  await firstRender;
+  nextFrame();
+  nextFrame();
+  page["syncSplitScroll"]("preview");
+  expect(editor.scrollTop).toBe(300);
+});

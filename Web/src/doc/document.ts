@@ -59,7 +59,8 @@ export async function renderDocument(
           const image = root.ownerDocument.createElement("img");
           image.alt = placeholder.dataset.imageAlt ?? "";
           image.src = source;
-          placeholder.replaceWith(image);
+          await image.decode().catch(() => {});
+          if (revisions.get(root) === revision) placeholder.replaceWith(image);
         }),
       );
     }
