@@ -27,6 +27,7 @@ export interface SequenceData {
 }
 export interface SequenceRenderOptions {
   themeVariables: Record<string, unknown>;
+  theme?: "light" | "dark";
   fontFamily?: string;
   fontSize?: number;
   measureText?: (text: string, fontSize: number) => number;
@@ -78,10 +79,14 @@ const MESSAGE_LABEL_TO_LINE = 2;
 const SELF_LOOP_WIDTH = 24;
 const SELF_LOOP_HEIGHT = 18;
 const SELF_LABEL_OFFSET = 8;
-const NOTE_PADDING_X = 12;
-const NOTE_PADDING_Y = 6;
+const NOTE_PADDING_X = 10;
+const NOTE_PADDING_Y = 4;
 const NOTE_WRAP_WIDTH = 240;
 const NOTE_AFTER = 8;
+const NOTE_TONES = {
+  light: { fill: "0.42", stroke: "0.6" },
+  dark: { fill: "0.18", stroke: "0.62" },
+} as const;
 const FRAME_TAB_PADDING_X = 8;
 const FRAME_PADDING_BOTTOM = 4;
 const FRAME_GAP_AFTER = 6;
@@ -589,7 +594,11 @@ function readColor(
     ? fallback
     : "currentColor";
 }
-function readColors(variables: Record<string, unknown>): Colors {
+function readColors(
+  variables: Record<string, unknown>,
+  theme: "light" | "dark",
+): Colors {
+  const dark = theme === "dark";
   return {
     actorBkg: readColor(variables, "actorBkg", "primaryColor"),
     actorBorder: readColor(variables, "actorBorder", "lineColor"),
@@ -601,9 +610,15 @@ function readColors(variables: Record<string, unknown>): Colors {
     labelBorder: readColor(variables, "labelBoxBorderColor", "lineColor"),
     labelText: readColor(variables, "labelTextColor", "textColor"),
     loopText: readColor(variables, "loopTextColor", "textColor"),
-    noteBkg: readColor(variables, "noteBkgColor", "secondaryColor"),
-    noteBorder: readColor(variables, "noteBorderColor", "lineColor"),
-    noteText: readColor(variables, "noteTextColor", "textColor"),
+    noteBkg: dark
+      ? readColor(variables, "sectionBkgColor", "noteBkgColor")
+      : readColor(variables, "noteBkgColor", "secondaryColor"),
+    noteBorder: dark
+      ? readColor(variables, "sectionBkgColor", "noteBorderColor")
+      : readColor(variables, "noteBorderColor", "lineColor"),
+    noteText: dark
+      ? readColor(variables, "textColor", "actorTextColor")
+      : readColor(variables, "noteTextColor", "textColor"),
     line: readColor(variables, "lineColor", "textColor"),
     text: readColor(variables, "textColor", "lineColor"),
   };
@@ -725,7 +740,9 @@ export function renderSequenceDiagram(
   for (const node of parsed.nodes)
     if (node.kind === "frame")
       measureFrameBounds(node, columns.x, columns.half, tabWidth);
-  const colors = readColors(options.themeVariables);
+  const theme = options.theme ?? "light";
+  const colors = readColors(options.themeVariables, theme);
+  const noteTone = NOTE_TONES[theme];
   let minX = Math.min(...columns.x.map((x, index) => x - columns.half[index]));
   let maxX = Math.max(...columns.x.map((x, index) => x + columns.half[index]));
   const expand = (left: number, right: number) => {
@@ -822,8 +839,10 @@ export function renderSequenceDiagram(
             cursor,
           )}" width="${formatNumber(node.width)}" height="${formatNumber(
             boxHeight,
-          )}" rx="3" fill="${colors.noteBkg}" stroke="${
-            colors.noteBorder
+          )}" rx="2" fill="${colors.noteBkg}" fill-opacity="${
+            noteTone.fill
+          }" stroke="${colors.noteBorder}" stroke-opacity="${
+            noteTone.stroke
           }" stroke-width="1"/>`,
           textElement(
             node.lines,
@@ -857,7 +876,7 @@ export function renderSequenceDiagram(
                 node.right,
               )} ${formatNumber(cursor)}" fill="none" stroke="${
                 colors.line
-              }" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.55"/>`,
+              }" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.45"/>`,
             );
           }
           const headerHeight =
@@ -894,7 +913,7 @@ export function renderSequenceDiagram(
             frameTop,
           )}" width="${formatNumber(node.right - node.left)}" height="${formatNumber(
             frameBottom - frameTop,
-          )}" rx="2" fill="none" stroke="${colors.line}" stroke-width="1" stroke-opacity="0.55"/>`,
+          )}" rx="2" fill="none" stroke="${colors.line}" stroke-width="1" stroke-opacity="0.5"/>`,
         );
         frameLayers.push(
           `<rect class="labelBox" x="${formatNumber(node.left)}" y="${formatNumber(
@@ -903,7 +922,7 @@ export function renderSequenceDiagram(
             tabHeight,
           )}" rx="2" fill="${colors.labelBkg}" stroke="${
             colors.labelBorder
-          }" stroke-width="1"/>`,
+          }" stroke-opacity="0.75" stroke-width="1"/>`,
         );
         frameLayers.push(
           textElement(
@@ -960,7 +979,7 @@ export function renderSequenceDiagram(
           columns.actorHeight,
         )} L ${formatNumber(column)} ${formatNumber(
           bottomBoxTop,
-        )}" fill="none" stroke="${colors.actorLine}" stroke-width="1" stroke-dasharray="4 5" stroke-opacity="0.55"/>`,
+        )}" fill="none" stroke="${colors.actorLine}" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.38"/>`,
     )
     .join("");
   const topActors = actors

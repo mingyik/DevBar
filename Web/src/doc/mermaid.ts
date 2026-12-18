@@ -179,6 +179,7 @@ async function generate(source: string, theme: Theme): Promise<string> {
         );
         const custom = renderSequenceDiagram(data, {
           themeVariables: variables,
+          theme,
           fontFamily,
           fontSize: fontMatch ? Number(fontMatch[1]) : 16,
         });

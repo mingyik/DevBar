@@ -126,7 +126,7 @@ it("renders the Winc sample with compact frames, dashed lifelines and right-angl
     count(svg, /class="labelText"[^>]*>(?:loop|alt|opt)</g),
   ).toBeGreaterThan(3);
   expect(count(svg, /class="messageLine"[^>]*d="[^"]*L[^"]*L[^"]*L/g)).toBe(5);
-  expect(svg).toContain('stroke-dasharray="4 5"');
+  expect(svg).toContain('stroke-dasharray="3 4"');
   expect(svg).toContain("[逐条处理候选]");
   expect(svg).toContain("[本轮不足 3 条]");
   expect(svg).toContain("Feed 首屏或预翻页回包已到");
@@ -167,6 +167,35 @@ it("escapes diagram text and uses palette values from theme variables", () => {
   expect(svg).toContain(`stroke="${colors.signalColor}"`);
   expect(svg).toContain(`fill="${colors.actorBkg}"`);
   expect(svg).toContain('stroke-dasharray="4 4"');
+});
+it("adapts note tone, compact padding and text contrast between themes", () => {
+  const variables = {
+    ...colors,
+    noteBkgColor: "light-yellow",
+    noteBorderColor: "light-border",
+    noteTextColor: "light-text",
+    textColor: "dark-text",
+    sectionBkgColor: "dark-warm",
+  };
+  const light = renderSequenceDiagram(sampleData(), {
+    theme: "light",
+    themeVariables: variables,
+    measureText: measure,
+  })!;
+  expect(light).toContain('fill="light-yellow" fill-opacity="0.42"');
+  expect(light).toContain('stroke="light-border" stroke-opacity="0.6"');
+  expect(light).toContain('fill="light-text"');
+  expect(light).toContain('class="note"');
+  expect(light).toMatch(/class="note"[^>]*height="48"/);
+  const dark = renderSequenceDiagram(sampleData(), {
+    theme: "dark",
+    themeVariables: variables,
+    measureText: measure,
+  })!;
+  expect(dark).toContain('fill="dark-warm" fill-opacity="0.18"');
+  expect(dark).toContain('stroke="dark-warm" stroke-opacity="0.62"');
+  expect(dark).toContain('fill="dark-text"');
+  expect(dark).toContain('stroke-dasharray="3 4" stroke-opacity="0.38"');
 });
 it("returns null for unsupported message syntax", () => {
   const data = sampleData();
