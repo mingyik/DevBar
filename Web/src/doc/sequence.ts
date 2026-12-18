@@ -63,31 +63,31 @@ interface FrameNode {
   left: number;
   right: number;
 }
-const ACTOR_PADDING_X = 28;
-const ACTOR_PADDING_Y = 8;
-const ACTOR_MIN_WIDTH = 80;
-const ACTOR_COLUMN_GAP = 40;
-const ACTOR_TO_CONTENT_GAP = 16;
-const CONTENT_TO_ACTOR_GAP = 16;
-const HORIZONTAL_PADDING = 60;
-const VERTICAL_PADDING = 10;
+const ACTOR_PADDING_X = 20;
+const ACTOR_PADDING_Y = 6;
+const ACTOR_MIN_WIDTH = 76;
+const ACTOR_COLUMN_GAP = 24;
+const ACTOR_TO_CONTENT_GAP = 12;
+const CONTENT_TO_ACTOR_GAP = 12;
+const HORIZONTAL_PADDING = 30;
+const VERTICAL_PADDING = 8;
 const LINE_HEIGHT_RATIO = 1.25;
-const MESSAGE_LABEL_PADDING = 18;
-const MESSAGE_GAP_AFTER = 12;
-const MESSAGE_LABEL_TO_LINE = 4;
-const SELF_LOOP_WIDTH = 28;
-const SELF_LOOP_HEIGHT = 24;
-const SELF_LABEL_OFFSET = 10;
+const MESSAGE_LABEL_PADDING = 10;
+const MESSAGE_GAP_AFTER = 8;
+const MESSAGE_LABEL_TO_LINE = 2;
+const SELF_LOOP_WIDTH = 24;
+const SELF_LOOP_HEIGHT = 18;
+const SELF_LABEL_OFFSET = 8;
 const NOTE_PADDING_X = 12;
 const NOTE_PADDING_Y = 6;
 const NOTE_WRAP_WIDTH = 240;
-const NOTE_AFTER = 12;
-const FRAME_TAB_PADDING_X = 10;
-const FRAME_PADDING_BOTTOM = 8;
-const FRAME_GAP_AFTER = 10;
-const FRAME_NESTING_INSET = 8;
+const NOTE_AFTER = 8;
+const FRAME_TAB_PADDING_X = 8;
+const FRAME_PADDING_BOTTOM = 4;
+const FRAME_GAP_AFTER = 6;
+const FRAME_NESTING_INSET = 6;
 const FRAME_LABEL_WRAP_WIDTH = 280;
-const FRAME_HEADER_TOP = 6;
+const FRAME_HEADER_TOP = 2;
 const MAX_ARROW_LABEL_WIDTH = 320;
 const SUPPORTED_FRAME_STARTS = new Map<number, "loop" | "alt" | "opt">([
   [10, "loop"],
@@ -470,7 +470,7 @@ function solveColumns(
             addSpan(
               node.from,
               node.from + 1,
-              SELF_LABEL_OFFSET + node.width + 18,
+              SELF_LABEL_OFFSET + node.width + 10,
             );
         } else {
           addSpan(node.from, node.to, node.width + MESSAGE_LABEL_PADDING);
@@ -839,7 +839,7 @@ export function renderSequenceDiagram(
         cursor += boxHeight + NOTE_AFTER;
       } else {
         const frameTop = cursor;
-        const tabHeight = lineHeight + 4;
+        const tabHeight = lineHeight + 2;
         const kindTextWidth = tabWidth(node.frameKind);
         const headerTop = (lines: string[]) =>
           Math.max(tabHeight, lines.length * lineHeight + 2);

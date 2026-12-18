@@ -19,14 +19,11 @@
   text-align: center;
 }
 .prose .mmd-scroll > svg {
-  max-width: 100%;
+  width: var(--mmd-svg-width, auto);
+  max-width: none;
   height: auto;
   display: block;
   margin-inline: auto;
-}
-.prose .mmd-scroll[data-wide="true"] > svg {
-  width: var(--mmd-svg-width);
-  max-width: none;
 }
 .prose .mmd-error {
   text-align: left;

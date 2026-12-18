@@ -4,8 +4,7 @@ import { BoundedTextCache } from "../bounded-text-cache";
 import { extractSequenceData, renderSequenceDiagram } from "./sequence";
 export const LAYOUT = "dagre" as const;
 export const SYSTEM_FONT = "-apple-system, BlinkMacSystemFont, sans-serif";
-const WIDE_DIAGRAM_RATIO = 2;
-const WIDE_DIAGRAM_SCALE = 0.5;
+const MIN_DIAGRAM_SCALE = 0.88;
 let library: Promise<(typeof import("mermaid"))["default"]> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 let nonce = 0;
@@ -247,33 +246,39 @@ export async function renderMermaidElements(
     }
   }
 }
+/** Keep readable diagram text while narrowing, then continue with horizontal scroll. */
+export function fittedDiagramWidth(
+  naturalWidth: number,
+  availableWidth: number,
+): number {
+  if (!(naturalWidth > 0) || !(availableWidth > 0)) return naturalWidth;
+  if (availableWidth >= naturalWidth) return naturalWidth;
+  return Math.max(availableWidth, naturalWidth * MIN_DIAGRAM_SCALE);
+}
+
 /** Resize rendered diagrams without replacing the SVG, surrounding text, or images. */
 export function fitMermaidElements(root: HTMLElement): void {
   const scrollers = root.querySelectorAll<HTMLElement>(".mmd-scroll");
-  if (scrollers.length === 0 || root.clientWidth <= 0) return;
+  if (scrollers.length === 0) return;
   const style = root.ownerDocument.defaultView?.getComputedStyle(root);
-  const availableWidth =
+  const fallbackAvailable =
     root.clientWidth -
     (Number.parseFloat(style?.paddingLeft ?? "") || 0) -
     (Number.parseFloat(style?.paddingRight ?? "") || 0) -
     16;
   for (const scroller of Array.from(scrollers)) {
-    const naturalWidth = Number(
-      scroller.querySelector("svg")?.getAttribute("width"),
-    );
-    const wide = String(
-      availableWidth > 0 && naturalWidth > availableWidth * WIDE_DIAGRAM_RATIO,
-    );
-    if (scroller.dataset.wide === wide) continue;
-    scroller.dataset.wide = wide;
-    if (wide === "true") {
-      scroller.style.setProperty(
-        "--mmd-svg-width",
-        `${naturalWidth * WIDE_DIAGRAM_SCALE}px`,
-      );
-    } else {
-      scroller.style.removeProperty("--mmd-svg-width");
-    }
+    const svg = scroller.querySelector("svg");
+    const naturalWidth =
+      Number(svg?.getAttribute("width")) ||
+      Number(svg?.getAttribute("viewBox")?.split(/[\s,]+/)[2]);
+    const availableWidth =
+      scroller.clientWidth > 0 ? scroller.clientWidth : fallbackAvailable;
+    if (!(naturalWidth > 0) || !(availableWidth > 0)) continue;
+    const next = `${
+      Math.round(fittedDiagramWidth(naturalWidth, availableWidth) * 100) / 100
+    }px`;
+    if (scroller.style.getPropertyValue("--mmd-svg-width") === next) continue;
+    scroller.style.setProperty("--mmd-svg-width", next);
   }
 }
 

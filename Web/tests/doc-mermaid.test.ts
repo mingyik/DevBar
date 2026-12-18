@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { mermaidOptions, pngDimensions } from "../src/doc/mermaid";
+import {
+  fittedDiagramWidth,
+  mermaidOptions,
+  pngDimensions,
+} from "../src/doc/mermaid";
 it.each(["light", "dark"] as const)(
   "%s keeps strict security and the library theme",
   (theme) => {
@@ -30,6 +34,15 @@ it.each(["light", "dark"] as const)(
 it("layout is selected by the supported root layout option", () => {
   expect(mermaidOptions("light").layout).toBe("dagre");
   expect(mermaidOptions("dark").layout).toBe("dagre");
+});
+it("diagram fitting keeps natural size, shrinks continuously, and floors readability", () => {
+  expect(fittedDiagramWidth(300, 800)).toBe(300);
+  expect(fittedDiagramWidth(800, 800)).toBe(800);
+  expect(fittedDiagramWidth(800, 710)).toBe(710);
+  expect(fittedDiagramWidth(800, 704)).toBe(704);
+  expect(fittedDiagramWidth(800, 703)).toBe(704);
+  expect(fittedDiagramWidth(800, 300)).toBe(704);
+  expect(fittedDiagramWidth(800, 0)).toBe(800);
 });
 it("PNG checks the actual 2x allocation and finite edges", () => {
   expect(pngDimensions(370, 58)).toEqual({ width: 740, height: 116 });
