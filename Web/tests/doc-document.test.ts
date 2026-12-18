@@ -49,6 +49,8 @@ class FakeElement extends FakeNode {
   readonly childNodes: FakeNode[] = [];
   readonly tag: string;
   readonly ownerDocument: FakeDocument;
+  className = "";
+  readonly dataset: Record<string, string> = {};
   constructor(ownerDocument: FakeDocument, tag: string) {
     super("");
     this.tag = tag;
@@ -90,6 +92,18 @@ class FakeElement extends FakeNode {
     const index = this.childNodes.indexOf(node);
     if (index >= 0) this.childNodes.splice(index, 1);
     node.parentNode = null;
+  }
+  replaceChildren(...nodes: FakeNode[]) {
+    for (const node of this.childNodes) node.parentNode = null;
+    this.childNodes.length = 0;
+    for (const node of nodes) {
+      if (node.parentNode) {
+        const index = node.parentNode.childNodes.indexOf(node);
+        if (index >= 0) node.parentNode.childNodes.splice(index, 1);
+      }
+      node.parentNode = this;
+      this.childNodes.push(node);
+    }
   }
   querySelector() {
     return null;
@@ -223,6 +237,77 @@ it("reuses unchanged block DOM and replaces only edited blocks", async () => {
   }
 });
 
+it("replaces previous blocks instead of appending when the theme changes", async () => {
+  state.blocks = async (text, theme) =>
+    text.split("\n").map((line) => ({
+      key: line,
+      html: `${theme}:${line}`,
+    }));
+  try {
+    const root = fakeRoot();
+    await renderDocument(root, "one\ntwo", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    await renderDocument(root, "one\ntwo", {
+      theme: "light",
+      mode: "markdown",
+    });
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "light:one",
+      "light:two",
+    ]);
+  } finally {
+    state.blocks = undefined;
+  }
+});
+it("replaces pure Mermaid content when switching back to Markdown", async () => {
+  state.blocks = async (text) =>
+    text.split("\n").map((line) => ({ key: line, html: line }));
+  try {
+    const root = fakeRoot();
+    await renderDocument(root, "flowchart LR\n A-->B", {
+      theme: "dark",
+      mode: "mermaid",
+    });
+    expect(root.childNodes).toHaveLength(1);
+    await renderDocument(root, "one\ntwo", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "one",
+      "two",
+    ]);
+  } finally {
+    state.blocks = undefined;
+  }
+});
+it("does not reuse rendered image blocks across document identities", async () => {
+  state.blocks = async (text) =>
+    text.split("\n").map((line) => ({ key: line, html: line }));
+  try {
+    const root = fakeRoot();
+    await renderDocument(root, "same\npath", {
+      theme: "dark",
+      mode: "markdown",
+      documentId: "document-a",
+    });
+    const fromFirstDocument = root.childNodes[0];
+    await renderDocument(root, "same\npath", {
+      theme: "dark",
+      mode: "markdown",
+      documentId: "document-b",
+    });
+    expect(root.childNodes[0]).not.toBe(fromFirstDocument);
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "same",
+      "path",
+    ]);
+  } finally {
+    state.blocks = undefined;
+  }
+});
 it("drops an older pending block render after newer content commits", async () => {
   let releaseOld = () => {};
   state.blocks = async (text) => {

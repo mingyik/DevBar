@@ -612,6 +612,7 @@ export class DocPage {
     this.pending = renderDocument(this.shell.preview, this.text(), {
       theme: this.theme(),
       mode: this.mode,
+      documentId,
       loadImage: async (address) => {
         const reply = await post("doc.image", {
           address,

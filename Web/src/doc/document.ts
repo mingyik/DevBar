@@ -10,12 +10,14 @@ type BlockState = PreviewBlock & { nodes: Node[] };
 type RootState = {
   theme: Theme;
   mode: DocMode;
+  documentId: string | null | undefined;
   blocks: BlockState[];
 };
 const rootStates = new WeakMap<HTMLElement, RootState>();
 type RenderOptions = {
   theme: Theme;
   mode: DocMode;
+  documentId?: string | null;
   loadImage?: (address: string) => Promise<string | undefined>;
 };
 function blockNodes(doc: Document, html: string): Node[] {
@@ -73,9 +75,11 @@ async function renderIncremental(
     previous &&
     previous.theme === options.theme &&
     previous.mode === options.mode &&
+    previous.documentId === options.documentId &&
     previous.blocks.every((block) =>
       block.nodes.every((node) => node.parentNode === root),
     );
+  const replacingAll = !validPrevious;
   const oldBlocks = validPrevious ? previous.blocks : [];
   const blocks = await preview.renderBlocks(text, options.theme, isCurrent);
   if (!blocks || !isCurrent()) return;
@@ -103,25 +107,36 @@ async function renderIncremental(
     newMiddle.push(block);
   }
   if (!isCurrent()) return;
-  const oldMiddle = oldBlocks.slice(prefix, oldEnd + 1);
-  const suffix = oldBlocks.slice(oldEnd + 1);
-  const referenceNode =
-    suffix
-      .flatMap((block) => block.nodes)
-      .find((node) => node.parentNode === root) ?? null;
-  for (const block of oldMiddle)
-    for (const node of block.nodes)
-      if (node.parentNode === root) root.removeChild(node);
-  if (newMiddle.length > 0) {
-    const fragment = root.ownerDocument.createDocumentFragment();
-    for (const block of newMiddle)
-      for (const node of block.nodes) fragment.append(node);
-    root.insertBefore(fragment, referenceNode);
+  if (replacingAll) {
+    root.replaceChildren(...newMiddle.flatMap((block) => block.nodes));
+  } else {
+    const oldMiddle = oldBlocks.slice(prefix, oldEnd + 1);
+    const suffix = oldBlocks.slice(oldEnd + 1);
+    const referenceNode =
+      suffix
+        .flatMap((block) => block.nodes)
+        .find((node) => node.parentNode === root) ?? null;
+    for (const block of oldMiddle)
+      for (const node of block.nodes)
+        if (node.parentNode === root) root.removeChild(node);
+    if (newMiddle.length > 0) {
+      const fragment = root.ownerDocument.createDocumentFragment();
+      for (const block of newMiddle)
+        for (const node of block.nodes) fragment.append(node);
+      root.insertBefore(fragment, referenceNode);
+    }
   }
   rootStates.set(root, {
     theme: options.theme,
     mode: options.mode,
-    blocks: [...oldBlocks.slice(0, prefix), ...newMiddle, ...suffix],
+    documentId: options.documentId,
+    blocks: replacingAll
+      ? newMiddle
+      : [
+          ...oldBlocks.slice(0, prefix),
+          ...newMiddle,
+          ...oldBlocks.slice(oldEnd + 1),
+        ],
   });
 }
 /** Web-only entry point. Mode/lock state and clipboard actions belong to the host. */
