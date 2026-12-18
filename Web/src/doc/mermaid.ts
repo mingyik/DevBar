@@ -1,6 +1,7 @@
 import type { MermaidConfig } from "mermaid";
 import type { Theme } from "./highlight";
 import { BoundedTextCache } from "../bounded-text-cache";
+import { extractSequenceData, renderSequenceDiagram } from "./sequence";
 export const LAYOUT = "dagre" as const;
 export const SYSTEM_FONT = "-apple-system, BlinkMacSystemFont, sans-serif";
 const WIDE_DIAGRAM_RATIO = 2;
@@ -152,6 +153,9 @@ export function normalizeSvg(svg: string): string {
   root.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   return root.outerHTML;
 }
+function hasSequenceInitConfig(source: string): boolean {
+  return /^\s*---(?:\r?\n|$)/.test(source) || /%%\{\s*init\b/.test(source);
+}
 async function generate(source: string, theme: Theme): Promise<string> {
   const key = JSON.stringify([source, theme]);
   const existing = cache.get(key);
@@ -159,7 +163,35 @@ async function generate(source: string, theme: Theme): Promise<string> {
   const m = await loadMermaid();
   m.initialize(mermaidOptions(theme));
   backgrounds[theme] = m.mermaidAPI.getConfig().themeVariables?.background;
-  await m.parse(source);
+  const parsed = await m.parse(source);
+  if (parsed.diagramType === "sequence" && !hasSequenceInitConfig(source)) {
+    try {
+      const diagram = await m.mermaidAPI.getDiagramFromText(source);
+      const data = extractSequenceData(diagram.db);
+      if (data) {
+        const variables = (m.mermaidAPI.getConfig().themeVariables ??
+          {}) as Record<string, unknown>;
+        const fontFamily =
+          typeof variables.fontFamily === "string"
+            ? variables.fontFamily
+            : SYSTEM_FONT;
+        const fontMatch = /(\d+(?:\.\d+)?)px/.exec(
+          String(variables.fontSize ?? ""),
+        );
+        const custom = renderSequenceDiagram(data, {
+          themeVariables: variables,
+          fontFamily,
+          fontSize: fontMatch ? Number(fontMatch[1]) : 16,
+        });
+        if (custom) {
+          cache.set(key, custom);
+          return custom;
+        }
+      }
+    } catch {
+      m.initialize(mermaidOptions(theme));
+    }
+  }
   const { svg } = await m.render("mmd-" + ++nonce, source);
   let normalized = normalizeSvg(svg);
   const contrastKind = textContrastKind(source, theme);
@@ -176,6 +208,8 @@ export function releaseMermaidCache(): void {
   cache.clear();
 }
 export function renderMermaid(source: string, theme: Theme): Promise<string> {
+  const cached = cache.get(JSON.stringify([source, theme]));
+  if (cached !== undefined) return Promise.resolve(cached);
   const result = queue.then(() => generate(source, theme));
   queue = result.catch(() => {});
   return result;
