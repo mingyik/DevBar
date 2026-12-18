@@ -3,7 +3,15 @@ declare module "markdown-it" {
   interface Token {
     content: string;
     info: string;
+    level: number;
+    nesting: -1 | 0 | 1;
   }
+  type RendererRule = (
+    tokens: Token[],
+    index: number,
+    options: unknown,
+    env: unknown,
+  ) => string;
   export default class MarkdownIt {
     constructor(options: {
       html: boolean;
@@ -12,12 +20,12 @@ declare module "markdown-it" {
       breaks: boolean;
     });
     use(plugin: unknown): this;
-    render(text: string): string;
+    parse(text: string, env?: Record<string, unknown>): Token[];
+    render(text: string, env?: Record<string, unknown>): string;
+    options: unknown;
     renderer: {
-      rules: Record<
-        string,
-        ((tokens: Token[], index: number) => string) | undefined
-      >;
+      rules: Record<string, RendererRule | undefined>;
+      render(tokens: Token[], options: unknown, env?: unknown): string;
     };
     utils: { escapeHtml(text: string): string };
   }

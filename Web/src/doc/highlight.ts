@@ -3,6 +3,7 @@ import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { ThemeInput } from "shiki";
 import light from "../theme/shiki-devbar-light.json";
 import dark from "../theme/shiki-devbar-dark.json";
+import { BoundedTextCache } from "../bounded-text-cache";
 export type Theme = "light" | "dark";
 const aliases: Record<string, string> = {
   js: "javascript",
@@ -37,6 +38,7 @@ const themeNames: Record<Theme, string> = {
   dark: "devbar-tomorrow-dark",
 };
 let highlighter: ReturnType<typeof createHighlighterCore> | undefined;
+const codeCache = new BoundedTextCache(128, 8 * 1024 * 1024);
 let warned = false;
 export function getHighlighter() {
   return (highlighter ??= createHighlighterCore({
@@ -64,6 +66,7 @@ export function getHighlighter() {
 export async function releaseHighlighter(): Promise<void> {
   const current = highlighter;
   highlighter = undefined;
+  codeCache.clear();
   warned = false;
   if (current) await current.then((loaded) => loaded.dispose()).catch(() => {});
 }
@@ -82,12 +85,17 @@ export async function highlightCode(
   const plain = () =>
     `<pre class="code plain"><code>${escape(text)}</code></pre>`;
   if (!languages.includes(lang)) return plain();
+  const key = JSON.stringify([theme, lang, text]);
+  const cached = codeCache.get(key);
+  if (cached !== undefined) return cached;
   try {
     const renderer = await getHighlighter();
-    return renderer.codeToHtml(text, {
+    const html = renderer.codeToHtml(text, {
       lang,
       theme: themeNames[theme],
     });
+    codeCache.set(key, html);
+    return html;
   } catch {
     if (!warned) {
       console.warn("代码高亮不可用，已显示原文");

@@ -621,6 +621,7 @@ export class DocPage {
       },
     })
       .then(() => {
+        if (this.released || this.renderKey !== key) return;
         for (const diagram of Array.from(
           this.shell.preview.querySelectorAll<HTMLElement>(".mmd"),
         )) {
@@ -635,8 +636,10 @@ export class DocPage {
         }
       })
       .catch(() => {
-        this.renderKey = "";
-        this.shell.updateInfo(strings.previewFailed);
+        if (this.renderKey === key) {
+          this.renderKey = "";
+          this.shell.updateInfo(strings.previewFailed);
+        }
       })
       .finally(finishRenderingPreview);
     return this.pending;
@@ -671,7 +674,10 @@ export class DocPage {
     await this.pending;
     this.shell.preview.replaceChildren();
     this.renderKey = "";
-    releaseDocumentPreview(this.shell.preview.ownerDocument);
+    releaseDocumentPreview(
+      this.shell.preview.ownerDocument,
+      this.shell.preview,
+    );
     releaseMermaidCache();
     await releaseHighlighter();
   }

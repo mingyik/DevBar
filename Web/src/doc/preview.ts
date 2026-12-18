@@ -1,11 +1,89 @@
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type Token } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
 import createDOMPurify from "dompurify";
 import { highlightCode } from "./highlight";
 import type { Theme } from "./highlight";
 import { prepareTables } from "./tables";
+import { BoundedTextCache } from "../bounded-text-cache";
 
-export function createMarkdownPreview(doc: Document = document) {
+type PreviewEnv = { mermaidSources?: string[] };
+export type PreviewBlock = {
+  key: string;
+  html: string;
+  mermaidSource?: string;
+};
+export interface MarkdownPreview {
+  render(text: string): string;
+  renderAsync(text: string, theme: Theme): Promise<string>;
+  renderBlocks(
+    text: string,
+    theme: Theme,
+    isCurrent?: () => boolean,
+  ): Promise<PreviewBlock[] | null>;
+  releaseMemory(): void;
+}
+
+const sanitizeOptions = {
+  USE_PROFILES: { html: true },
+  ALLOW_DATA_ATTR: false,
+  ADD_ATTR: [
+    "class",
+    "data-image-address",
+    "data-image-alt",
+    "data-src",
+    "data-idx",
+    "data-line",
+    "data-lang",
+  ],
+  FORBID_ATTR: [
+    "style",
+    "srcset",
+    "poster",
+    "background",
+    "ping",
+    "action",
+    "formaction",
+  ],
+  ALLOWED_URI_REGEXP:
+    /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|devbar):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
+  FORBID_TAGS: [
+    "style",
+    "script",
+    "iframe",
+    "object",
+    "embed",
+    "link",
+    "meta",
+    "base",
+    "form",
+    "video",
+    "audio",
+    "source",
+  ],
+};
+
+function topLevelGroups(tokens: Token[]) {
+  const groups: Token[][] = [];
+  let index = 0;
+  while (index < tokens.length) {
+    const start = index;
+    const first = tokens[index];
+    index += 1;
+    if (first.level === 0 && first.nesting === 1) {
+      let depth = 1;
+      while (index < tokens.length && depth > 0) {
+        depth += tokens[index].nesting ?? 0;
+        index += 1;
+      }
+    }
+    groups.push(tokens.slice(start, index));
+  }
+  return groups;
+}
+
+export function createMarkdownPreview(
+  doc: Document = document,
+): MarkdownPreview {
   const md = new MarkdownIt({
     html: true,
     linkify: false,
@@ -13,25 +91,26 @@ export function createMarkdownPreview(doc: Document = document) {
     breaks: false,
   }).use(taskLists);
   const purifier = createDOMPurify(doc.defaultView!);
-  const sources: string[] = [];
-  let diagram = 0,
-    lastText: string | undefined,
+  const blockCache = new BoundedTextCache(256, 16 * 1024 * 1024);
+  const pendingBlocks = new Map<string, Promise<string>>();
+  let memoryGeneration = 0;
+  let lastText: string | undefined,
     lastHTML = "";
-  md.renderer.rules.fence = (tokens, index) => {
+  md.renderer.rules.fence = (tokens, index, _options, env) => {
     const token = tokens[index];
     const escaped = md.utils.escapeHtml(token.content);
-    if (token.info.trim().split(/\s/, 1)[0] === "mermaid")
+    const language = token.info.trim().split(/\s/, 1)[0];
+    if (language === "mermaid") {
+      const previewEnv = env as PreviewEnv;
+      const sources = (previewEnv.mermaidSources ??= []);
       sources.push(token.content);
-    return token.info.trim().split(/\s/, 1)[0] === "mermaid"
-      ? `<div class="mmd" data-src="${escaped}" data-idx="${diagram++}"></div>\n`
-      : `<pre class="code plain" data-lang="${md.utils.escapeHtml(token.info.trim().split(/\s/, 1)[0])}"><code>${escaped}</code></pre>\n`;
+      return `<div class="mmd" data-src="${escaped}" data-idx="${sources.length - 1}"></div>\n`;
+    }
+    return `<pre class="code plain" data-lang="${md.utils.escapeHtml(language)}"><code>${escaped}</code></pre>\n`;
   };
-  function render(text: string): string {
-    if (text === lastText) return lastHTML;
-    diagram = 0;
-    sources.length = 0;
+  function sanitize(rawHTML: string, sources: string[]): string {
     const template = doc.createElement("template");
-    template.innerHTML = md.render(text);
+    template.innerHTML = rawHTML;
     prepareTables(template.content);
     for (const image of Array.from(template.content.querySelectorAll("img"))) {
       const address = image.getAttribute("src") ?? "";
@@ -62,44 +141,7 @@ export function createMarkdownPreview(doc: Document = document) {
       template.content.querySelectorAll("[style]"),
     ))
       element.removeAttribute("style");
-    const html = purifier.sanitize(template.innerHTML, {
-      USE_PROFILES: { html: true },
-      ALLOW_DATA_ATTR: false,
-      ADD_ATTR: [
-        "class",
-        "data-image-address",
-        "data-image-alt",
-        "data-src",
-        "data-idx",
-        "data-line",
-        "data-lang",
-      ],
-      FORBID_ATTR: [
-        "style",
-        "srcset",
-        "poster",
-        "background",
-        "ping",
-        "action",
-        "formaction",
-      ],
-      ALLOWED_URI_REGEXP:
-        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|devbar):|[^a-z]|[a-z+.-]+(?:[^a-z+.:-]|$))/i,
-      FORBID_TAGS: [
-        "style",
-        "script",
-        "iframe",
-        "object",
-        "embed",
-        "link",
-        "meta",
-        "base",
-        "form",
-        "video",
-        "audio",
-        "source",
-      ],
-    });
+    const html = purifier.sanitize(template.innerHTML, sanitizeOptions);
     // Sanitizers trim attribute whitespace. Restore only our inert fence source
     // strings so diagram whitespace is preserved for the later renderer.
     const clean = doc.createElement("template");
@@ -111,33 +153,113 @@ export function createMarkdownPreview(doc: Document = document) {
       if (Number.isInteger(index) && sources[index] !== undefined)
         placeholder.setAttribute("data-src", sources[index]);
     }
+    return clean.innerHTML;
+  }
+  async function highlightPlainBlocks(
+    html: string,
+    theme: Theme,
+  ): Promise<string> {
+    if (!html.includes('class="code plain"')) return html;
+    const fragment = doc.createElement("template");
+    fragment.innerHTML = html;
+    const blocks = Array.from(
+      fragment.content.querySelectorAll("pre.code.plain[data-lang]"),
+    );
+    if (blocks.length === 0) return html;
+    const highlighted = await Promise.all(
+      blocks.map(async (pre) => {
+        const html = await highlightCode(
+          pre.querySelector("code")?.textContent ?? "",
+          pre.getAttribute("data-lang") ?? "",
+          theme,
+        );
+        const template = doc.createElement("template");
+        template.innerHTML = html;
+        return template.content;
+      }),
+    );
+    blocks.forEach((pre, index) => pre.replaceWith(highlighted[index]));
+    return fragment.innerHTML;
+  }
+  function render(text: string): string {
+    if (text === lastText) return lastHTML;
+    const env: PreviewEnv = {};
+    const raw = md.render(text, env);
+    lastHTML = sanitize(raw, env.mermaidSources ?? []);
     lastText = text;
-    lastHTML = clean.innerHTML;
     return lastHTML;
   }
   async function renderAsync(text: string, theme: Theme): Promise<string> {
-    const fragment = doc.createElement("template");
-    fragment.innerHTML = render(text);
-    for (const pre of Array.from(
-      fragment.content.querySelectorAll("pre.code.plain[data-lang]"),
-    )) {
-      const html = await highlightCode(
-        pre.querySelector("code")?.textContent ?? "",
-        pre.getAttribute("data-lang") ?? "",
-        theme,
+    return highlightPlainBlocks(render(text), theme);
+  }
+  async function renderBlocks(
+    text: string,
+    theme: Theme,
+    isCurrent: () => boolean = () => true,
+  ): Promise<PreviewBlock[] | null> {
+    const env: PreviewEnv = {};
+    const tokens = md.parse(text, env);
+    const rawBlocks = topLevelGroups(tokens).map((group) => {
+      const blockEnv: PreviewEnv = { mermaidSources: [] };
+      const raw = md.renderer.render(group, md.options, blockEnv);
+      const sources = blockEnv.mermaidSources ?? [];
+      return { raw, sources, mermaidSource: sources[0] };
+    });
+    if (!isCurrent()) return null;
+    const generation = memoryGeneration;
+    const ready: (PreviewBlock | undefined)[] = new Array(rawBlocks.length);
+    const pending: Promise<void>[] = [];
+    rawBlocks.forEach((block, index) => {
+      const cacheKey = `${theme}\0${block.raw}`;
+      const hit = blockCache.get(cacheKey);
+      if (hit !== undefined) {
+        ready[index] = {
+          key: block.raw,
+          html: hit,
+          mermaidSource: block.mermaidSource,
+        };
+        return;
+      }
+      pending.push(
+        (async () => {
+          let work = pendingBlocks.get(cacheKey);
+          if (!work) {
+            work = (async () => {
+              const clean = sanitize(block.raw, block.sources);
+              const final = await highlightPlainBlocks(clean, theme);
+              if (generation === memoryGeneration) {
+                blockCache.set(cacheKey, final);
+                pendingBlocks.delete(cacheKey);
+              }
+              return final;
+            })();
+            pendingBlocks.set(cacheKey, work);
+            void work.catch(() => {
+              if (pendingBlocks.get(cacheKey) === work)
+                pendingBlocks.delete(cacheKey);
+            });
+          }
+          const html = await work;
+          ready[index] = {
+            key: block.raw,
+            html,
+            mermaidSource: block.mermaidSource,
+          };
+        })(),
       );
-      const highlighted = doc.createElement("template");
-      highlighted.innerHTML = html;
-      pre.replaceWith(highlighted.content);
-    }
-    return fragment.innerHTML;
+    });
+    if (pending.length > 0) await Promise.all(pending);
+    if (!isCurrent()) return null;
+    return ready as PreviewBlock[];
   }
   function releaseMemory(): void {
-    sources.length = 0;
+    memoryGeneration += 1;
+    blockCache.clear();
+    pendingBlocks.clear();
     lastText = undefined;
     lastHTML = "";
   }
-  return { render, renderAsync, releaseMemory };
+  return { render, renderAsync, renderBlocks, releaseMemory };
 }
 /** Preview links are handled by the host so the WebView stays on the document. */
 export function bindPreviewLinks(

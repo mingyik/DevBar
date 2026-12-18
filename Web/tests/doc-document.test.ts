@@ -1,7 +1,15 @@
 import { expect, it, vi } from "vitest";
+type MockBlock = { key: string; html: string };
 const state = vi.hoisted(() => ({
   release: () => {},
   slow: Promise.resolve(),
+  blocks: undefined as
+    | ((
+        text: string,
+        theme: string,
+        isCurrent?: () => boolean,
+      ) => Promise<MockBlock[] | null>)
+    | undefined,
 }));
 vi.mock("../src/doc/preview", () => ({
   createMarkdownPreview: () => ({
@@ -10,6 +18,15 @@ vi.mock("../src/doc/preview", () => ({
       if (text === "old") await state.slow;
       return text + ":" + theme;
     },
+    ...(state.blocks
+      ? {
+          renderBlocks: (
+            text: string,
+            theme: string,
+            isCurrent?: () => boolean,
+          ) => state.blocks!(text, theme, isCurrent),
+        }
+      : {}),
   }),
 }));
 vi.mock("../src/doc/mermaid", () => ({
@@ -17,7 +34,97 @@ vi.mock("../src/doc/mermaid", () => ({
   renderMermaidElements: async () => {},
 }));
 import { renderDocument } from "../src/doc/document";
+
+class FakeNode {
+  parentNode: FakeElement | null = null;
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+  get textContent(): string {
+    return this.text;
+  }
+}
+class FakeElement extends FakeNode {
+  readonly childNodes: FakeNode[] = [];
+  readonly tag: string;
+  readonly ownerDocument: FakeDocument;
+  constructor(ownerDocument: FakeDocument, tag: string) {
+    super("");
+    this.tag = tag;
+    this.ownerDocument = ownerDocument;
+  }
+  get textContent(): string {
+    return this.childNodes.map((node) => node.textContent).join("");
+  }
+  append(...nodes: FakeNode[]) {
+    for (const node of nodes) this.insertBefore(node, null);
+  }
+  insertBefore(
+    node: FakeNode | { childNodes: FakeNode[] },
+    reference: FakeNode | null,
+  ) {
+    if ("tag" in node && node.tag === "fragment") {
+      const children = [...(node as FakeElement).childNodes];
+      (node as FakeElement).childNodes.length = 0;
+      for (const child of children) child.parentNode = null;
+      const index = reference ? this.childNodes.indexOf(reference) : -1;
+      children.forEach((child, offset) => {
+        child.parentNode = this;
+        if (index < 0) this.childNodes.push(child);
+        else this.childNodes.splice(index + offset, 0, child);
+      });
+      return;
+    }
+    const child = node as FakeNode;
+    if (child.parentNode) {
+      const old = child.parentNode.childNodes.indexOf(child);
+      if (old >= 0) child.parentNode.childNodes.splice(old, 1);
+    }
+    child.parentNode = this;
+    const index = reference ? this.childNodes.indexOf(reference) : -1;
+    if (index < 0) this.childNodes.push(child);
+    else this.childNodes.splice(index, 0, child);
+  }
+  removeChild(node: FakeNode) {
+    const index = this.childNodes.indexOf(node);
+    if (index >= 0) this.childNodes.splice(index, 1);
+    node.parentNode = null;
+  }
+  querySelector() {
+    return null;
+  }
+  querySelectorAll() {
+    return [];
+  }
+}
+class FakeTemplate {
+  readonly content = { childNodes: [] as FakeNode[] };
+  set innerHTML(value: string) {
+    this.content.childNodes = value ? [new FakeNode(value)] : [];
+  }
+}
+class FakeDocument {
+  constructor() {
+    this.defaultView = undefined;
+  }
+  defaultView: undefined;
+  createElement(tag: string) {
+    if (tag === "template") return new FakeTemplate();
+    return new FakeElement(this, tag);
+  }
+  createDocumentFragment() {
+    return new FakeElement(this, "fragment");
+  }
+}
+function fakeRoot() {
+  const ownerDocument = new FakeDocument();
+  return new FakeElement(ownerDocument, "root") as unknown as HTMLElement &
+    FakeElement;
+}
+
 it("latest content and theme survive an older pending highlight", async () => {
+  state.blocks = undefined;
   state.slow = new Promise<void>((resolve) => {
     state.release = resolve;
   });
@@ -45,19 +152,20 @@ it("latest content and theme survive an older pending highlight", async () => {
 });
 
 it("replaces a local image placeholder only after decoding the image", async () => {
-  let startDecoding = () => {};
-  let finishDecoding = () => {};
+  state.blocks = undefined;
+  let resolveDecoding = () => {};
+  let resolveDecoded = () => {};
   const decoding = new Promise<void>((resolve) => {
-    startDecoding = resolve;
+    resolveDecoding = resolve;
   });
   const decoded = new Promise<void>((resolve) => {
-    finishDecoding = resolve;
+    resolveDecoded = resolve;
   });
   const image = {
     src: "",
     alt: "",
     decode: () => {
-      startDecoding();
+      resolveDecoding();
       return decoded;
     },
   };
@@ -80,7 +188,69 @@ it("replaces a local image placeholder only after decoding the image", async () 
   });
   await decoding;
   expect(placeholder.replaceWith).not.toHaveBeenCalled();
-  finishDecoding();
+  resolveDecoded();
   await rendering;
   expect(placeholder.replaceWith).toHaveBeenCalledWith(image);
+});
+
+it("reuses unchanged block DOM and replaces only edited blocks", async () => {
+  state.blocks = async (text) =>
+    text.split("\n").map((line) => ({ key: line, html: line }));
+  try {
+    const root = fakeRoot();
+    await renderDocument(root, "one\ntwo", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    const first = root.childNodes[0];
+    const second = root.childNodes[1];
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "one",
+      "two",
+    ]);
+    await renderDocument(root, "one\ntwo updated", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    expect(root.childNodes[0]).toBe(first);
+    expect(root.childNodes[1]).not.toBe(second);
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "one",
+      "two updated",
+    ]);
+  } finally {
+    state.blocks = undefined;
+  }
+});
+
+it("drops an older pending block render after newer content commits", async () => {
+  let releaseOld = () => {};
+  state.blocks = async (text) => {
+    if (text === "old\nslow") {
+      await new Promise<void>((resolve) => {
+        releaseOld = resolve;
+      });
+    }
+    return text.split("\n").map((line) => ({ key: line, html: line }));
+  };
+  try {
+    const root = fakeRoot();
+    const old = renderDocument(root, "old\nslow", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    const current = renderDocument(root, "old\nnew", {
+      theme: "dark",
+      mode: "markdown",
+    });
+    await current;
+    releaseOld();
+    await old;
+    expect(root.childNodes.map((node) => node.textContent)).toEqual([
+      "old",
+      "new",
+    ]);
+  } finally {
+    state.blocks = undefined;
+  }
 });

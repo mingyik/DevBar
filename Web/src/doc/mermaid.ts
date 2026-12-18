@@ -180,20 +180,28 @@ export function renderMermaid(source: string, theme: Theme): Promise<string> {
   queue = result.catch(() => {});
   return result;
 }
-export async function renderMermaidElements(root: HTMLElement, theme: Theme) {
+export async function renderMermaidElements(
+  root: HTMLElement,
+  theme: Theme,
+  isCancelled?: () => boolean,
+) {
   for (const element of Array.from(
     root.querySelectorAll<HTMLElement>(".mmd[data-src]"),
   )) {
+    if (isCancelled?.()) return;
     const source = element.dataset.src ?? "";
     try {
-      element.innerHTML = await renderMermaid(source, theme);
-      const svg = element.querySelector("svg");
+      const svg = await renderMermaid(source, theme);
+      if (isCancelled?.()) return;
+      element.innerHTML = svg;
+      const rendered = element.querySelector("svg");
       const scroller = element.ownerDocument.createElement("div");
       scroller.className = "mmd-scroll";
-      if (svg) scroller.append(svg);
+      if (rendered) scroller.append(rendered);
       element.replaceChildren(scroller);
       element.classList.remove("mmd-error");
     } catch (error) {
+      if (isCancelled?.()) return;
       element.replaceChildren();
       element.classList.add("mmd-error");
       const title = document.createElement("strong");
