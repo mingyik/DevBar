@@ -41,6 +41,14 @@ import {
 } from "./mermaid";
 import { releaseHighlighter } from "./highlight";
 
+export function previewDebounceDelay(textLength: number): number {
+  const length = Math.max(0, textLength);
+  return Math.min(85, Math.max(30, Math.round(28 + Math.sqrt(length) * 0.4)));
+}
+export function previewMaxWait(textLength: number): number {
+  const delay = previewDebounceDelay(textLength);
+  return Math.min(240, Math.max(120, Math.round(delay * 3)));
+}
 export type DocumentState = PageState & {
   docMode?: DocMode;
   modeLocked?: boolean;
@@ -62,6 +70,7 @@ export class DocPage {
   private exportInProgress = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private previewTimer: ReturnType<typeof setTimeout> | undefined;
+  private previewPendingSince: number | undefined;
   private infoTimer: ReturnType<typeof setTimeout> | undefined;
   private renderKey = "";
   private importRevision = 0;
@@ -453,11 +462,27 @@ export class DocPage {
     });
   }
   private schedulePreview() {
+    const length = this.shell.text.length;
+    const delay = previewDebounceDelay(length);
+    const now = performance.now();
+    this.previewPendingSince ??= now;
+    const maxDelay = Math.max(
+      0,
+      this.previewPendingSince + previewMaxWait(length) - now,
+    );
     clearTimeout(this.previewTimer);
-    this.previewTimer = setTimeout(() => {
-      if (this.display === "preview" || this.display === "split")
-        void this.render();
-    }, 140);
+    this.previewTimer = setTimeout(
+      () => {
+        this.previewTimer = undefined;
+        this.previewPendingSince = undefined;
+        if (
+          !this.released &&
+          (this.display === "preview" || this.display === "split")
+        )
+          void this.render();
+      },
+      Math.min(delay, maxDelay),
+    );
   }
   documentMode() {
     return this.mode;
@@ -671,6 +696,7 @@ export class DocPage {
     this.released = true;
     clearTimeout(this.timer);
     clearTimeout(this.previewTimer);
+    this.previewPendingSince = undefined;
     clearTimeout(this.infoTimer);
     await this.pending;
     this.shell.preview.replaceChildren();
