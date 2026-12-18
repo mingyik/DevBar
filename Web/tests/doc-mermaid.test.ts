@@ -31,6 +31,45 @@ it.each(["light", "dark"] as const)(
     expect(options.themeVariables).toBeUndefined();
   },
 );
+it("compact spacing is scoped to diagram types with safe layout controls", () => {
+  const options = mermaidOptions("dark");
+  expect(options.flowchart).toMatchObject({
+    htmlLabels: false,
+    useMaxWidth: false,
+    diagramPadding: 4,
+    nodeSpacing: 26,
+    rankSpacing: 30,
+    subGraphTitleMargin: { top: 2, bottom: 4 },
+  });
+  expect(options.state).toMatchObject({
+    useMaxWidth: false,
+    nodeSpacing: 26,
+    rankSpacing: 30,
+  });
+  expect(options.class).toMatchObject({
+    useMaxWidth: false,
+    diagramPadding: 4,
+    nodeSpacing: 26,
+    rankSpacing: 30,
+  });
+  expect(options.er).toMatchObject({
+    useMaxWidth: false,
+    diagramPadding: 8,
+    nodeSpacing: 60,
+    rankSpacing: 40,
+  });
+  expect(options.sequence).toMatchObject({
+    diagramMarginX: 30,
+    diagramMarginY: 8,
+    actorMargin: 24,
+    boxMargin: 4,
+    boxTextMargin: 3,
+    noteMargin: 6,
+    messageMargin: 18,
+  });
+  expect(options.gantt).toEqual({ useMaxWidth: false, useWidth: 800 });
+  expect(options.journey).toEqual({ textPlacement: "tspan" });
+});
 it("layout is selected by the supported root layout option", () => {
   expect(mermaidOptions("light").layout).toBe("dagre");
   expect(mermaidOptions("dark").layout).toBe("dagre");
