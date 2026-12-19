@@ -14,7 +14,12 @@ final class ClipboardMonitor {
   private(set) var pending = false
   private(set) var waiting = false
   private(set) var busy = false
-  var suspended = false
+  @ObservationIgnored private var readGeneration = 0
+  var suspended = false {
+    didSet {
+      if suspended { readGeneration &+= 1 }
+    }
+  }
   var onMemoryRejected: (() -> Void)?
   var onCapture: ((ClipboardCapture, String?) async -> Void)?
 
@@ -31,6 +36,7 @@ final class ClipboardMonitor {
   }
 
   func stop() {
+    readGeneration &+= 1
     timer?.cancel()
     timer = nil
   }
@@ -44,6 +50,7 @@ final class ClipboardMonitor {
     guard !busy, !suspended else { return }
     let metadata = reader.metadata()
     access = metadata.access
+    if access == .deny { pending = false }
     guard userInitiated || metadata.count != observedCount || (pending && access == .allow) else {
       return
     }
@@ -68,6 +75,11 @@ final class ClipboardMonitor {
     busy = true
     waiting = access == .ask
     pending = false
+    defer {
+      busy = false
+      waiting = false
+    }
+    let generation = readGeneration
     let reader = reader
     let source = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     let expectedCount = metadata.count
@@ -78,30 +90,33 @@ final class ClipboardMonitor {
     let capture = await Task.detached(priority: .utility) { () -> ClipboardCapture? in
       Self.logger.notice("worker metadata start changeCount=\(expectedCount, privacy: .public)")
       let before = reader.metadata()
-      guard before.count == expectedCount, !before.concealed,
-        before.access != .deny, before.access == .allow || explicit
-      else { return nil }
+      guard before.permitsRead(count: expectedCount, explicit: explicit) else { return nil }
       Self.logger.notice("worker read start changeCount=\(expectedCount, privacy: .public)")
       let payloads = reader.read()
-      let afterCount = reader.metadata().count
+      let after = reader.metadata()
       Self.logger.notice(
-        "worker read end changeCount=\(expectedCount, privacy: .public) currentCount=\(afterCount, privacy: .public) types=\(payloads.count, privacy: .public)"
+        "worker read end changeCount=\(expectedCount, privacy: .public) currentCount=\(after.count, privacy: .public) types=\(payloads.count, privacy: .public)"
       )
-      guard afterCount == expectedCount else { return nil }
+      guard after.permitsRead(count: expectedCount, explicit: explicit) else { return nil }
       return ClipboardCapture(payloads: payloads)
     }.value
-    // A UI write while the detached read was in flight must also invalidate it.
-    if reader.metadata().count == expectedCount, let capture {
-      guard MemoryBudget.allows(bytes: capture.payloads.reduce(0) { $0 + $1.data.count }) else {
-        busy = false
-        waiting = false
-        onMemoryRejected?()
-        return
-      }
-      await onCapture?(capture, source)
+    // A pause during a storage move invalidates the read even if monitoring already resumed.
+    guard generation == readGeneration, !Task.isCancelled else { return }
+    let current = reader.metadata()
+    access = current.access
+    guard current.permitsRead(count: expectedCount, explicit: explicit),
+      expectedCount != lastSelfWrite, let capture
+    else { return }
+    guard MemoryBudget.allows(bytes: capture.payloads.reduce(0) { $0 + $1.data.count }) else {
+      onMemoryRejected?()
+      return
     }
-    busy = false
-    waiting = false
-    access = reader.metadata().access
+    await onCapture?(capture, source)
+  }
+}
+
+extension PasteboardMetadata {
+  fileprivate func permitsRead(count expected: Int, explicit: Bool) -> Bool {
+    count == expected && !concealed && (access == .allow || (explicit && access == .ask))
   }
 }

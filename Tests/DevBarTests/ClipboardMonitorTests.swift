@@ -124,3 +124,53 @@ func clipboardMonitorNeverReadsWithoutAutomaticPermission(access: PasteboardMeta
   await task.value
   #expect(!monitor.waiting)
 }
+
+@MainActor @Test func clipboardPendingReadExpiresOnDenial() async {
+  let reader = FakePasteboardReader()
+  let monitor = ClipboardMonitor(reader: reader)
+  reader.state.withLock { $0.access = .ask }
+  await monitor.poll()
+  #expect(monitor.pending)
+  reader.state.withLock { $0.access = .deny }
+  await monitor.poll()
+  #expect(!monitor.pending)
+  reader.state.withLock { $0.access = .allow }
+  await monitor.poll()
+  #expect(reader.state.withLock { $0.reads } == 0)
+}
+
+@MainActor
+@Test(arguments: ["denied", "concealed", "suspended", "stopped"])
+func clipboardDropsInvalidatedRead(reason: String) async {
+  let reader = FakePasteboardReader()
+  let monitor = ClipboardMonitor(reader: reader)
+  var captures = 0
+  monitor.onCapture = { _, _ in captures += 1 }
+  reader.state.withLock { $0.delay = true }
+  let task = Task { await monitor.poll() }
+  for _ in 0..<1000 {
+    if reader.state.withLock({ $0.reads }) > 0 { break }
+    try? await Task.sleep(for: .milliseconds(1))
+  }
+  #expect(reader.state.withLock { $0.reads } == 1)
+  switch reason {
+  case "denied": reader.state.withLock { $0.access = .deny }
+  case "concealed": reader.state.withLock { $0.types.append("org.nspasteboard.ConcealedType") }
+  case "suspended":
+    monitor.suspended = true
+    monitor.suspended = false
+  default: monitor.stop()
+  }
+  reader.readGate.signal()
+  await task.value
+  #expect(!monitor.busy)
+  #expect(captures == 0)
+  reader.state.withLock {
+    $0.delay = false
+    $0.count += 1
+    $0.types = ["public.utf8-plain-text"]
+    $0.access = .allow
+  }
+  await monitor.poll()
+  #expect(captures == 1)
+}
