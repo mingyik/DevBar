@@ -448,6 +448,20 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         let path = onImageImport?(bytes, payload["documentId"]?.stringValue)
       else { return "{}" }
       return BridgeJSON.object(["path": .string(path)]).canonical()
+    case "doc.imageMenu":
+      let id = payload["documentId"]?.stringValue
+      guard panelVisible, let address = payload["address"]?.stringValue,
+        let base = documentImageBase?(id)
+      else { return "{}" }
+      let point = NSEvent.mouseLocation
+      let image = await Task.detached(priority: .userInitiated) {
+        DocumentImage.resolve(address, in: base.deletingLastPathComponent())
+      }.value
+      if let image, panelVisible, documentImageBase?(id) == base, webView.window?.isVisible == true
+      {
+        showImageMenu(image, at: point)
+      }
+      return "{}"
     case "doc.image":
       guard let address = payload["address"]?.stringValue else { return "{}" }
       let base = documentImageBase?(payload["documentId"]?.stringValue)
@@ -508,6 +522,39 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     default:
       return "{}"
     }
+  }
+
+  private func showImageMenu(_ image: DocumentImage, at point: NSPoint) {
+    let menu = NSMenu()
+    for (title, action) in [
+      (Strings.documentCopyImage, #selector(copyDocumentImage(_:))),
+      (Strings.documentCopyPath, #selector(copyDocumentPath(_:))),
+      (Strings.captureReveal, #selector(revealDocumentImage(_:))),
+    ] {
+      let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      item.target = self
+      item.representedObject = image
+    }
+    menu.popUp(positioning: nil, at: point, in: nil)
+  }
+
+  @objc private func copyDocumentImage(_ sender: NSMenuItem) {
+    guard let image = sender.representedObject as? DocumentImage,
+      let bitmap = NSImage(data: image.data)
+    else { return }
+    let board = NSPasteboard.general
+    board.clearContents()
+    if board.writeObjects([bitmap]) { onClipboardWrite?(board.changeCount) }
+  }
+
+  @objc private func copyDocumentPath(_ sender: NSMenuItem) {
+    guard let image = sender.representedObject as? DocumentImage else { return }
+    copyText(image.file.path)
+  }
+
+  @objc private func revealDocumentImage(_ sender: NSMenuItem) {
+    guard let image = sender.representedObject as? DocumentImage else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([image.file])
   }
 
   private func copyText(_ text: String) {

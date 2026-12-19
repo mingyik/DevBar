@@ -48,25 +48,19 @@ enum DocumentAssets {
     created: inout [URL]
   ) throws -> String {
     let rewritten = NSMutableString(string: text)
-    var destinations: [String: String] = [:]
+    var destinations: [URL: String] = [:]
     for reference in references.sorted(by: { $0.range.location > $1.range.location }) {
-      let parts = reference.path.split(separator: "/")
-      guard parts.count == 2, parts.first == "assets",
-        let name = parts.last.map(String.init), name != ".", name != "..",
-        NSMaxRange(reference.range) <= rewritten.length,
-        rewritten.substring(with: reference.range) == reference.path
+      guard NSMaxRange(reference.range) <= rewritten.length,
+        rewritten.substring(with: reference.range) == reference.path,
+        let image = DocumentImage.resolve(reference.path, in: source)
       else { continue }
-      if let destination = destinations[reference.path] {
+      if let destination = destinations[image.file] {
         rewritten.replaceCharacters(in: reference.range, with: destination)
         continue
       }
-      let original = source.appending(path: reference.path)
-      let root = source.resolvingSymlinksInPath().standardizedFileURL.path
-      guard original.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root + "/"),
-        FileManager.default.fileExists(atPath: original.path)
-      else { continue }
       let assets = try assetFolder(in: target)
-      let bytes = try read(original)
+      let bytes = image.data
+      let name = image.file.lastPathComponent
       var candidate = name
       var index = 1
       while true {
@@ -85,8 +79,11 @@ enum DocumentAssets {
           candidate = stem + "-" + String(index) + (suffix.isEmpty ? "" : "." + suffix)
         }
       }
-      let destination = "assets/" + candidate
-      destinations[reference.path] = destination
+      let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+      guard let encoded = candidate.addingPercentEncoding(withAllowedCharacters: allowed)
+      else { throw CocoaError(.fileWriteInvalidFileName) }
+      let destination = "assets/" + encoded
+      destinations[image.file] = destination
       rewritten.replaceCharacters(in: reference.range, with: destination)
     }
     return rewritten as String

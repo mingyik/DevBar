@@ -1,3 +1,4 @@
+import { localImage } from "./local-image";
 import { installReadOnlyScrollbars } from "../styles/readonly-scroll";
 import { createMarkdownPreview } from "./preview";
 import type { MarkdownPreview, PreviewBlock } from "./preview";
@@ -48,9 +49,7 @@ async function loadLocalImages(
             failed.push(placeholder);
             return;
           }
-          const image = placeholder.ownerDocument.createElement("img");
-          image.alt = placeholder.dataset.imageAlt ?? "";
-          image.src = source;
+          const image = localImage(placeholder, source);
           await image.decode();
           if (!isCurrent()) return;
           placeholder.replaceWith(image);
@@ -264,9 +263,7 @@ export async function renderDocument(
             .loadImage?.(placeholder.dataset.imageAddress ?? "")
             .catch(() => undefined);
           if (!source?.startsWith("data:image/")) return;
-          const image = root.ownerDocument.createElement("img");
-          image.alt = placeholder.dataset.imageAlt ?? "";
-          image.src = source;
+          const image = localImage(placeholder, source);
           await image.decode().catch(() => {});
           if (isCurrent()) placeholder.replaceWith(image);
         }),

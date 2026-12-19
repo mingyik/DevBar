@@ -356,7 +356,7 @@ final class DocumentSession {
       checksExisting = false
     }
     let id = draft?.id ?? documentID ?? cacheID
-    let source = originalURL == nil ? cacheRoot.appending(path: id) : nil
+    let source = originalURL?.deletingLastPathComponent() ?? cacheRoot.appending(path: id)
     let expected = draft == nil ? signature : draft?.signature
     let hadBOM = draft?.hadBOM ?? hadBOM
     let newline = draft?.newline ?? newline
@@ -377,7 +377,10 @@ final class DocumentSession {
       var created: [URL] = []
       var savedText = text
       do {
-        if let source {
+        if !checksExisting, !references.isEmpty,
+          source.resolvingSymlinksInPath().standardizedFileURL.path
+            != target.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+        {
           savedText = try DocumentAssets.copy(
             references, text: text, from: source, to: target.deletingLastPathComponent(),
             created: &created)

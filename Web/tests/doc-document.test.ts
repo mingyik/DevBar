@@ -184,7 +184,8 @@ it("replaces a local image placeholder only after decoding the image", async () 
     },
   };
   const placeholder = {
-    dataset: { imageAddress: "media/local.png", imageAlt: "Local image" },
+    ownerDocument: { createElement: () => image },
+    dataset: { imageAddress: "media/local.png", imageAlt: "Local image-w300" },
     replaceWith: vi.fn(),
   };
   const root = {
@@ -205,6 +206,7 @@ it("replaces a local image placeholder only after decoding the image", async () 
   resolveDecoded();
   await rendering;
   expect(placeholder.replaceWith).toHaveBeenCalledWith(image);
+  expect(image).toMatchObject({ alt: "Local image", width: 300 });
 });
 
 it("reuses unchanged block DOM and replaces only edited blocks", async () => {

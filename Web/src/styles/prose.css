@@ -163,3 +163,53 @@
 .snapshot-root.prose.large {
   font-size: var(--font-body-large);
 }
+
+#doc .preview img:not(a img) {
+  cursor: zoom-in;
+}
+.doc-image-viewer {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  padding: 8px;
+  border: none;
+  background: var(--snapshot-background);
+  color: var(--text-primary);
+}
+.doc-image-viewer[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.doc-image-viewer button {
+  align-self: flex-end;
+  background: var(--panel-control);
+  color: inherit;
+  border: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-small);
+}
+.doc-image-viewer div {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.doc-image-viewer img {
+  flex: none;
+  margin: auto;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: zoom-in;
+}
+.doc-image-viewer img.original {
+  max-width: none;
+  max-height: none;
+  cursor: zoom-out;
+}

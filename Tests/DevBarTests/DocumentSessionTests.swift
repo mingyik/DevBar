@@ -288,7 +288,7 @@ import Testing
   let draft = try #require(session.stashDraft(["text": text]))
   let source = cache.appending(path: draft.id)
   let original = try DocumentAssets.assetFolder(in: source).appending(path: "image.png")
-  try Data([1, 2, 3]).write(to: original)
+  try documentTestPNG().write(to: original)
 
   let active = root.appending(path: "active.md")
   try Data("# Active".utf8).write(to: active)
@@ -319,5 +319,5 @@ import Testing
   #expect(session.documentID == activeID)
   #expect(session.draft(id: draft.id) == nil)
   #expect(!FileManager.default.fileExists(atPath: source.path))
-  #expect(try Data(contentsOf: root.appending(path: path)) == Data([1, 2, 3]))
+  #expect(try Data(contentsOf: root.appending(path: path)) == documentTestPNG())
 }

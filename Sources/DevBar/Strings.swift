@@ -1,6 +1,8 @@
 import DevBarCore
 
 enum Strings {
+  static let documentCopyImage = "复制图片"
+  static let documentCopyPath = "复制路径"
   static let filePreviewPermissionTitle = "设置文件预览权限"
   static let filePreviewPermissionBody =
     "允许 DevBar 读取桌面、文稿和下载中的文件，以便在剪贴板显示封面和内容摘要。macOS 会分别询问每个文件夹的访问权限。"

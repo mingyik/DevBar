@@ -1,3 +1,4 @@
+import { bindLocalImages } from "./local-image";
 import { isolateHistory } from "@codemirror/commands";
 import {
   documentHistory,
@@ -59,6 +60,7 @@ export type DocumentState = PageState & {
 export class DocPage {
   private language = new Compartment();
   private mode: DocMode = "markdown";
+  private closeImage: () => void;
   private languageMode: DocMode = "markdown";
   private locked = false;
   private display: DisplayMode = "preview";
@@ -193,6 +195,9 @@ export class DocPage {
         }
       }).observe(shell.preview);
     }
+    this.closeImage = bindLocalImages(shell.preview, (address) => {
+      void post("doc.imageMenu", { address, documentId: this.documentID });
+    });
     bindPreviewLinks(
       shell.preview,
       (url) => void post("link.open", { url }),
@@ -321,6 +326,7 @@ export class DocPage {
     display?: DisplayMode,
     modeLocked?: boolean,
   ) {
+    this.closeImage?.();
     clearTimeout(this.draftTimer);
     const extension = fileName?.split(".").pop()?.toLowerCase();
     this.previewAllowed =
@@ -433,6 +439,7 @@ export class DocPage {
   setDisplayMode(mode: DisplayMode) {
     if (!this.previewAllowed && mode !== "source") return;
     if (mode === this.display) return;
+    this.closeImage?.();
     this.display = mode;
     this.layoutReadyAt = performance.now() + 260;
     this.shell.setDisplay(mode);
@@ -443,6 +450,7 @@ export class DocPage {
   }
   private cycleDisplayMode() {
     if (!this.previewAllowed) return;
+    this.closeImage?.();
     this.display = nextDisplayMode(this.display);
     this.layoutReadyAt = performance.now() + 260;
     this.shell.setDisplay(this.display);
@@ -551,9 +559,12 @@ export class DocPage {
           if (node.name !== "Image") return;
           const url = node.node.getChild("URL");
           if (!url) return;
-          const path = text.slice(url.from, url.to);
-          if (path.startsWith("assets/"))
-            references.push({ path, from: url.from, to: url.to });
+          const bracketed = text[url.from] === "<" && text[url.to - 1] === ">";
+          const from = bracketed ? url.from + 1 : url.from;
+          const to = bracketed ? url.to - 1 : url.to;
+          const path = text.slice(from, to);
+          if (path && !/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(path))
+            references.push({ path, from, to });
         },
       });
     return references;
@@ -701,6 +712,7 @@ export class DocPage {
   }
 
   async releaseMemory(): Promise<void> {
+    this.closeImage?.();
     if (this.exportMenu.matches(":popover-open")) this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);
     await this.cacheDraft();
