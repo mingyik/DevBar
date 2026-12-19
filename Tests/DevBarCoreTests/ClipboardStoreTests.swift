@@ -269,6 +269,18 @@ private func addText(_ text: String, to store: ClipboardStore, date: Date = Date
   #expect(try await store.payloads(for: long.id)[0].data.count == 1200)
 }
 
+@Test func clipboardSummaryNormalizesCRLFWithoutChangingOriginalBytes() async throws {
+  let root = try temporaryClipboardDirectory()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try ClipboardStore(directory: root)
+  let original = "第一行\r\n第二行\r\n" + String(repeating: "text\n", count: 100_000)
+  let item = try await addText(original, to: store)
+  #expect(item.preview == "第一行\n第二行")
+  #expect(try await store.payloads(for: item.id)[0].data == Data(original.utf8))
+  let blank = try await addText("a\n\nb", to: store)
+  #expect(blank.preview == "a\n")
+}
+
 @Test func clipboardMissingOneRepresentationRemovesEntryAndOtherBlobAndThumbnail() async throws {
   let root = try temporaryClipboardDirectory()
   defer { try? FileManager.default.removeItem(at: root) }

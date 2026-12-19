@@ -109,11 +109,7 @@ public actor ClipboardStore {
         try thumbnail.write(to: path, options: .atomic)
         written.append(path)
       }
-      let summary =
-        kind == .text
-        ? String(
-          preview.components(separatedBy: .newlines).prefix(2).joined(separator: "\n").prefix(200))
-        : preview
+      let summary = kind == .text ? Self.textSummary(preview) : preview
       let item = ClipItem(
         id: id, kind: kind, createdAt: createdAt, sourceBundleID: sourceBundleID,
         preview: summary, representations: stored, contentHash: hash, byteSize: size)
@@ -203,6 +199,22 @@ public actor ClipboardStore {
         if !kept.contains(path.lastPathComponent) { try? FileManager.default.removeItem(at: path) }
       }
     }
+  }
+
+  // Stop before scanning the rest of a large paste. Swift treats CRLF as one Character.
+  private static func textSummary(_ text: String) -> String {
+    var summary = ""
+    var secondLine = false
+    for character in text.prefix(200) {
+      if character.isNewline {
+        if secondLine { break }
+        secondLine = true
+        summary.append("\n")
+      } else {
+        summary.append(character)
+      }
+    }
+    return summary
   }
 
   private static func hash(kind: ClipItem.Kind, payloads: [ClipboardPayload]) -> String {
