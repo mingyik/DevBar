@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   fittedDiagramWidth,
+  diagramLayout,
   mermaidOptions,
   pngDimensions,
 } from "../src/doc/mermaid";
@@ -140,4 +141,11 @@ it("only known unreadable library parts get a local contrast correction", async 
     ),
   ).toBeNull();
   expect(textContrastKind("flowchart LR\n A --> B", "dark")).toBeNull();
+});
+it("spends side padding before shrinking diagram text", () => {
+  expect(diagramLayout(600, 620, 16)).toEqual({ display: 600, gutter: 0 });
+  expect(diagramLayout(600, 608, 16)).toEqual({ display: 600, gutter: 4 });
+  expect(diagramLayout(600, 600, 16)).toEqual({ display: 600, gutter: 8 });
+  expect(diagramLayout(600, 590, 16)).toEqual({ display: 590, gutter: 8 });
+  expect(diagramLayout(600, 320, 16)).toEqual({ display: 528, gutter: 8 });
 });

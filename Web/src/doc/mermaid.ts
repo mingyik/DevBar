@@ -311,26 +311,42 @@ export function fittedDiagramWidth(
 export function fitMermaidElements(root: HTMLElement): void {
   const scrollers = root.querySelectorAll<HTMLElement>(".mmd-scroll");
   if (scrollers.length === 0) return;
-  const style = root.ownerDocument.defaultView?.getComputedStyle(root);
-  const fallbackAvailable =
-    root.clientWidth -
-    (Number.parseFloat(style?.paddingLeft ?? "") || 0) -
-    (Number.parseFloat(style?.paddingRight ?? "") || 0) -
-    16;
-  for (const scroller of Array.from(scrollers)) {
+  // Read every container before updating styles to avoid repeated layouts on resize.
+  const widths = Array.from(scrollers, (scroller) => {
     const svg = scroller.querySelector("svg");
-    const naturalWidth =
+    const natural =
       Number(svg?.getAttribute("width")) ||
-      Number(svg?.getAttribute("viewBox")?.split(/[\s,]+/)[2]);
-    const availableWidth =
-      scroller.clientWidth > 0 ? scroller.clientWidth : fallbackAvailable;
-    if (!(naturalWidth > 0) || !(availableWidth > 0)) continue;
-    const next = `${
-      Math.round(fittedDiagramWidth(naturalWidth, availableWidth) * 100) / 100
-    }px`;
-    if (scroller.style.getPropertyValue("--mmd-svg-width") === next) continue;
-    scroller.style.setProperty("--mmd-svg-width", next);
+      Number(svg?.getAttribute("viewBox")?.split(/\s+/)[2]);
+    const parent = scroller.parentElement;
+    if (!parent || !(natural > 0)) return;
+    const style = parent.ownerDocument.defaultView?.getComputedStyle(parent);
+    const padding =
+      (Number.parseFloat(style?.paddingLeft ?? "") || 0) +
+      (Number.parseFloat(style?.paddingRight ?? "") || 0);
+    return { scroller, natural, width: parent.clientWidth, padding };
+  });
+  for (const entry of widths) {
+    if (!entry || entry.width <= 0) continue;
+    const { scroller, natural, width, padding } = entry;
+    const { gutter, display } = diagramLayout(natural, width, padding);
+    for (const [key, value] of [
+      ["--mmd-svg-width", display],
+      ["--mmd-gutter", gutter],
+    ] as const) {
+      const next = Math.round(value * 100) / 100 + "px";
+      if (scroller.style.getPropertyValue(key) !== next)
+        scroller.style.setProperty(key, next);
+    }
   }
+}
+
+export function diagramLayout(natural: number, width: number, padding: number) {
+  // Borrow the card's side padding before scaling any text.
+  const gutter = Math.min(padding, Math.max(0, natural + padding - width)) / 2;
+  return {
+    gutter,
+    display: fittedDiagramWidth(natural, width - padding + 2 * gutter),
+  };
 }
 
 /** Only produces image bytes. The host owns clipboard access. */

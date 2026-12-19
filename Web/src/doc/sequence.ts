@@ -67,7 +67,8 @@ interface FrameNode {
 const ACTOR_PADDING_X = 20;
 const ACTOR_PADDING_Y = 6;
 const ACTOR_MIN_WIDTH = 76;
-const ACTOR_COLUMN_GAP = 24;
+// Leave a small gutter; solveColumns expands it for messages and notes.
+const ACTOR_COLUMN_GAP = 12;
 const ACTOR_TO_CONTENT_GAP = 12;
 const CONTENT_TO_ACTOR_GAP = 12;
 const HORIZONTAL_PADDING = 12;
@@ -426,13 +427,6 @@ function collectCoverage(branches: FrameBranch[]): number[] {
   }
   return [...coverage].sort((a, b) => a - b);
 }
-function layoutMessageLines(
-  node: MessageNode,
-  measureText: (text: string) => number,
-): void {
-  node.lines = wrapLines(node.lines, MAX_ARROW_LABEL_WIDTH, measureText);
-  node.width = maxLineWidth(node.lines, measureText);
-}
 function solveColumns(
   actors: SequenceActor[],
   nodes: SequenceNode[],
@@ -474,7 +468,6 @@ function solveColumns(
   const visit = (items: SequenceNode[]) => {
     for (const node of items) {
       if (node.kind === "message") {
-        layoutMessageLines(node, measure);
         if (node.from === node.to) {
           if (node.from < actors.length - 1)
             addSpan(
