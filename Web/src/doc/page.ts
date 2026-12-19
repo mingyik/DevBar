@@ -191,17 +191,29 @@ export class DocPage {
     this.previewActions.append(this.clearButton, this.exportButton);
     shell.content.append(this.previewActions, this.exportMenu);
     shell.preview.classList.add("prose");
-    if (typeof ResizeObserver !== "undefined") {
-      new ResizeObserver(() => {
-        if (
-          !this.released &&
-          (this.display === "preview" || this.display === "split") &&
-          !this.shell.root.hidden
-        ) {
-          fitMermaidElements(shell.preview);
-        }
-      }).observe(shell.preview);
-    }
+    // WebKit can deliver ResizeObserver late when the panel was occluded.
+    // Share one width check with window resize so a drag only reflows once.
+    let lastPreviewWidth = 0;
+    const fitPreview = () => {
+      if (
+        this.released ||
+        (this.display !== "preview" && this.display !== "split") ||
+        shell.root.hidden
+      ) {
+        lastPreviewWidth = 0;
+        return;
+      }
+      const width = shell.preview.clientWidth;
+      if (width === lastPreviewWidth) return;
+      lastPreviewWidth = width;
+      if (width > 0) fitMermaidElements(shell.preview);
+    };
+    shell.preview.ownerDocument?.defaultView?.addEventListener(
+      "resize",
+      fitPreview,
+    );
+    if (typeof ResizeObserver !== "undefined")
+      new ResizeObserver(fitPreview).observe(shell.preview);
     this.closeImage = bindLocalImages(shell.preview, (...args) => {
       void this.imageMenu(...args);
     });
