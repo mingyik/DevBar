@@ -18,6 +18,7 @@ private final class FakePasteboardReader: PasteboardReading, Sendable {
     var payloads = [ClipboardPayload(type: "public.utf8-plain-text", data: Data("test".utf8))]
   }
   let state = Mutex(State())
+  let readStarted = AsyncStream<Void>.makeStream()
   let readGate = DispatchSemaphore(value: 0)
   func metadata() -> PasteboardMetadata {
     state.withLock { PasteboardMetadata(count: $0.count, types: $0.types, access: $0.access) }
@@ -28,7 +29,12 @@ private final class FakePasteboardReader: PasteboardReading, Sendable {
       $0.readOnMain = Thread.isMainThread
       return $0.delay
     }
-    if delay { _ = readGate.wait(timeout: .now() + 2) }
+    if delay {
+      readStarted.continuation.finish()
+      if !Thread.isMainThread, readGate.wait(timeout: .now() + 15) == .timedOut {
+        Issue.record("Clipboard read gate was never released")
+      }
+    }
     return state.withLock {
       $0.readFinished = true
       if $0.changeDuringRead { $0.count += 1 }
@@ -111,11 +117,12 @@ func clipboardMonitorNeverReadsWithoutAutomaticPermission(access: PasteboardMeta
     $0.delay = true
   }
   let monitor = ClipboardMonitor(reader: reader)
-  let task = Task { await monitor.poll(userInitiated: true) }
-  for _ in 0..<100 {
-    if reader.state.withLock({ $0.reads }) > 0 { break }
-    try? await Task.sleep(for: .milliseconds(1))
+  let task = Task {
+    defer { reader.readStarted.continuation.finish() }
+    await monitor.poll(userInitiated: true)
   }
+  for await _ in reader.readStarted.stream {}
+  #expect(reader.state.withLock { $0.reads } == 1)
   #expect(monitor.waiting)
   // This MainActor code must execute before the worker can return.
   #expect(!reader.state.withLock { $0.readOnMain })
@@ -147,11 +154,11 @@ func clipboardDropsInvalidatedRead(reason: String) async {
   var captures = 0
   monitor.onCapture = { _, _ in captures += 1 }
   reader.state.withLock { $0.delay = true }
-  let task = Task { await monitor.poll() }
-  for _ in 0..<1000 {
-    if reader.state.withLock({ $0.reads }) > 0 { break }
-    try? await Task.sleep(for: .milliseconds(1))
+  let task = Task {
+    defer { reader.readStarted.continuation.finish() }
+    await monitor.poll()
   }
+  for await _ in reader.readStarted.stream {}
   #expect(reader.state.withLock { $0.reads } == 1)
   switch reason {
   case "denied": reader.state.withLock { $0.access = .deny }
@@ -258,4 +265,36 @@ func clipboardDelayedSelectionPreservesNewCopy(cycle: Bool) async throws {
   #expect(board.string(forType: .string) == "new")
   #expect(controller.copiedID == nil)
   #expect(!controller.card.panel.isVisible)
+}
+
+@MainActor @Test func clipboardReopenDuringRestoreLoadsFreshCaches() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let controller = ClipboardController(
+    theme: ThemeManager(), directory: root, startMonitoring: false)
+  let capture = try #require(
+    ClipboardCapture(payloads: [
+      ClipboardPayload(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("item".utf8))
+    ]))
+  await controller.record(capture, source: nil)
+  let id = try #require(controller.items.first?.id)
+  controller.releaseVisualCaches()
+  let started = AsyncStream<Void>.makeStream()
+  let resume = AsyncStream<Void>.makeStream()
+  controller.onReloadSuspended = {
+    started.continuation.finish()
+    for await _ in resume.stream {}
+  }
+  let first = Task {
+    defer { started.continuation.finish() }
+    await controller.restoreVisualCaches()
+  }
+  for await _ in started.stream {}
+  controller.onReloadSuspended = nil
+  controller.releaseVisualCaches()
+  resume.continuation.finish()
+  await controller.restoreVisualCaches()
+  await first.value
+  #expect(!controller.needsVisualCacheReload)
+  #expect(controller.previewTexts[id] == "item")
 }

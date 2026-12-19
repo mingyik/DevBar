@@ -219,13 +219,19 @@ final class ClipboardController {
       await task.value
       return
     }
-    let task = Task { await reload() }
+    let task = Task {
+      guard !Task.isCancelled else { return }
+      await reload()
+    }
     visualReloadTask = task
     await task.value
-    visualReloadTask = nil
+    if visualReloadTask == task { visualReloadTask = nil }
   }
 
   func releaseVisualCaches() {
+    // Reopening must start a new load even if the previous one is still suspended.
+    visualReloadTask?.cancel()
+    visualReloadTask = nil
     retainVisualCaches = false
     reloadGeneration += 1
     originals.removeAll(keepingCapacity: false)
