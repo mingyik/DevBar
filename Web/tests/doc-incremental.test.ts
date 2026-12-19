@@ -57,3 +57,22 @@ it("keeps all Markdown inside nested HTML containers across edits", () => {
     expect(blocks[0].raw).toContain("<p>end</p>");
   }
 });
+
+it("reparses each edited multiline paragraph once including spanning emphasis", () => {
+  const p = parser();
+  const source = "intro\n\n第一行 **强调\n第二行** 内容\n末行\n\n- tail";
+  p.parse(source);
+  p.spy.mockClear();
+  const updated = source.replace("强调", "修改").replace("内容", "更多");
+  expect(p.parse(updated)).toEqual(parser().parse(updated));
+  expect(p.spy.mock.calls.map(([text]) => text)).toEqual([
+    "第一行 **修改\n第二行** 更多\n末行",
+  ]);
+});
+it("rebuilds the document when a multiline edit completes a reference definition", () => {
+  const p = parser();
+  p.parse("[ref]:\nold value\nbody\n\n[ref]");
+  const next = "[ref]:\nnew\nbody\n\n[ref]";
+  expect(p.parse(next)).toEqual(parser().parse(next));
+  expect(p.spy.mock.calls.at(-1)?.[0]).toBe(next);
+});

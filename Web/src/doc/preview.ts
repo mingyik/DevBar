@@ -81,8 +81,9 @@ function topLevelGroups(tokens: Token[]) {
   return groups;
 }
 
-// A single-line top-level paragraph between blank lines cannot change its
-// neighbors when only its inline content changes. Reparse structure otherwise.
+// Reparse the complete isolated paragraph so inline syntax spanning lines
+// stays intact. Structural changes and document-wide references need a full pass.
+type Paragraph = { start: number; end: number; index: number };
 export function createBlockParser(md: MarkdownIt) {
   function render(group: Token[]) {
     const env: PreviewEnv = { mermaidSources: [] };
@@ -93,31 +94,33 @@ export function createBlockParser(md: MarkdownIt) {
   let previous:
     | {
         lines: string[];
-        paragraphs: Map<number, number>;
+        paragraphs: Map<number, Paragraph>;
         blocks: ReturnType<typeof render>[];
       }
     | undefined;
   function parse(text: string) {
     const lines = text.split("\n");
     if (previous && lines.length === previous.lines.length) {
-      const changed: number[] = [];
+      const changed = new Set<Paragraph>();
       for (let i = 0; i < lines.length; i++) {
         if (lines[i] === previous.lines[i]) continue;
+        const paragraph = previous.paragraphs.get(i);
+        if (!paragraph || !/^\p{L}/u.test(lines[i]) || /[<\r\0]/.test(lines[i]))
+          return full(text, lines);
+        changed.add(paragraph);
+      }
+      if (!changed.size) return previous.blocks;
+      const blocks = previous.blocks.slice();
+      for (const { start, end, index } of changed) {
+        const env: Record<string, unknown> = {};
+        const tokens = md.parse(lines.slice(start, end).join("\n"), env);
         if (
-          !previous.paragraphs.has(i) ||
-          !/^\p{L}/u.test(lines[i]) ||
-          /[<\r\0]/.test(lines[i])
+          env.references ||
+          tokens.length !== 3 ||
+          tokens[0].type !== "paragraph_open"
         )
           return full(text, lines);
-        changed.push(i);
-      }
-      if (!changed.length) return previous.blocks;
-      const blocks = previous.blocks.slice();
-      for (const line of changed) {
-        const tokens = md.parse(lines[line], {});
-        if (tokens.length !== 3 || tokens[0].type !== "paragraph_open")
-          return full(text, lines);
-        blocks[previous.paragraphs.get(line)!] = render(tokens);
+        blocks[index] = render(tokens);
       }
       previous = { ...previous, lines, blocks };
       return blocks;
@@ -132,13 +135,14 @@ export function createBlockParser(md: MarkdownIt) {
     const hasHTML = tokens.some((token) => token.type === "html_block");
     const groups = hasHTML ? [tokens] : topLevelGroups(tokens);
     const blocks = groups.map(render);
-    const paragraphs = new Map<number, number>();
+    const paragraphs = new Map<number, Paragraph>();
     if (!hasHTML && !env.references && !text.includes("\r")) {
       groups.forEach(([first], index) => {
         if (first.type !== "paragraph_open" || !first.map) return;
         const [start, end] = first.map;
-        if (end === start + 1 && !lines[start - 1] && !lines[end])
-          paragraphs.set(start, index);
+        if (lines[start - 1] || lines[end]) return;
+        const paragraph = { start, end, index };
+        for (let i = start; i < end; i++) paragraphs.set(i, paragraph);
       });
     }
     previous = { lines, paragraphs, blocks };
