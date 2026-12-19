@@ -223,3 +223,39 @@ func clipboardDropsInvalidatedRead(reason: String) async {
     controller.originals.isEmpty && controller.thumbnails.isEmpty && controller.previewTexts.isEmpty
   )
 }
+
+@MainActor @Test(arguments: [false, true])
+func clipboardDelayedSelectionPreservesNewCopy(cycle: Bool) async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let board = NSPasteboard.withUniqueName()
+  defer {
+    board.releaseGlobally()
+    try? FileManager.default.removeItem(at: root)
+  }
+  let controller = ClipboardController(
+    theme: ThemeManager(), directory: root, startMonitoring: false)
+  await controller.restoreVisualCaches()
+  let text = try #require(
+    ClipboardCapture(payloads: [
+      ClipboardPayload(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("old".utf8))
+    ]))
+  await controller.record(text, source: nil)
+  controller.releaseVisualCaches()
+  var entered = false
+  controller.onReloadSuspended = {
+    entered = true
+    board.clearContents()
+    board.setString("new", forType: .string)
+  }
+  if cycle {
+    controller.cycle(older: true, board: board)
+  } else {
+    _ = controller.select(0, board: board)
+  }
+  await controller.pendingSelection?.value
+  #expect(entered)
+  #expect(board.string(forType: .string) == "new")
+  #expect(controller.copiedID == nil)
+  #expect(!controller.card.panel.isVisible)
+}

@@ -234,13 +234,26 @@ final class ClipboardController {
     needsVisualCacheReload = true
   }
 
+  @ObservationIgnored private(set) var pendingSelection: Task<Void, Never>?
+
+  private func afterCacheRestore(board: NSPasteboard, perform: @escaping @MainActor () -> Void) {
+    pendingSelection?.cancel()
+    let count = board.changeCount
+    pendingSelection = Task {
+      defer { if !Task.isCancelled { pendingSelection = nil } }
+      await ensureVisualCaches()
+      // A newer copy or selection takes precedence over this delayed action.
+      guard !Task.isCancelled, !needsVisualCacheReload, board.changeCount == count else { return }
+      perform()
+    }
+  }
+
   @discardableResult
   func select(_ index: Int, board: NSPasteboard = .general) -> Bool {
     if needsVisualCacheReload {
       guard items.indices.contains(index) else { return false }
       let id = items[index].id
-      Task {
-        await ensureVisualCaches()
+      afterCacheRestore(board: board) { [self] in
         if let current = items.firstIndex(where: { $0.id == id }) { select(current, board: board) }
       }
       return false
@@ -287,8 +300,7 @@ final class ClipboardController {
 
   func cycle(older: Bool, board: NSPasteboard = .general) {
     if needsVisualCacheReload {
-      Task {
-        await ensureVisualCaches()
+      afterCacheRestore(board: board) { [self] in
         cycle(older: older, board: board)
       }
       return
