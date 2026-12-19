@@ -1,3 +1,4 @@
+import { compactBounds, compactOptions } from "./compact-chart";
 import { timelineLayout } from "./timeline-layout";
 import { measureWithFallback } from "./svg-text";
 import { stateGraph, stateLayout } from "./state-layout";
@@ -287,6 +288,23 @@ export function prepareDiagram(
       }
       layouts.set(svg, layout);
       return layout(available);
+    };
+  } else if (/^\s*(?:C4Context|journey|pie)\b/.test(source)) {
+    const kind = source.trim().split(/\s/)[0];
+    if (kind !== "pie" && !Object.keys(compactOptions(source)).length) return;
+    if (kind === "journey" && typeof variables.textColor === "string") {
+      for (const el of Array.from(
+        svg.querySelectorAll<SVGElement>(
+          "text.journey-section,text.journey-section tspan",
+        ),
+      ))
+        el.style.setProperty("fill", variables.textColor, "important");
+    }
+    fit = () => {
+      if (!svg.isConnected || !svg.clientWidth)
+        return Number(svg.getAttribute("width"));
+      layouts.delete(svg);
+      return compactBounds(svg, kind) ?? Number(svg.getAttribute("width"));
     };
   }
   if (fit) layouts.set(svg, fit);

@@ -1,3 +1,4 @@
+import { compactOptions } from "./compact-chart";
 import { fitDiagram, prepareDiagram } from "./diagram-fit";
 import type { MermaidConfig } from "mermaid";
 import type { Theme } from "./highlight";
@@ -232,7 +233,7 @@ async function generate(source: string, theme: Theme): Promise<string> {
   const existing = cache.get(key);
   if (existing) return existing;
   const m = await loadMermaid();
-  m.initialize(mermaidOptions(theme));
+  m.initialize({ ...mermaidOptions(theme), ...compactOptions(source) });
   palettes[theme] = m.mermaidAPI.getConfig().themeVariables as Record<
     string,
     unknown

@@ -66,3 +66,29 @@ it.each([
 ])("leaves unsupported states to Mermaid: %s", (source) => {
   expect(stateGraph("stateDiagram-v2\n" + source)).toBeNull();
 });
+
+import { compactOptions } from "../src/doc/compact-chart";
+it("sizes sparse charts by data density", () => {
+  expect(compactOptions("xychart-beta\nbar [1,2,3]").xyChart?.width).toBe(300);
+  expect(
+    compactOptions("xychart\nline [1,2,3,4,5]").xyChart?.width,
+  ).toBeGreaterThan(300);
+  expect(compactOptions("sankey-beta\nA,B,3").sankey?.width).toBe(324);
+  expect(
+    compactOptions("journey\nsection 文稿\n阅读: 5: 用户").journey?.width,
+  ).toBe(92);
+  expect(
+    compactOptions("quadrantChart\nA: [0.2,0.3]").quadrantChart?.chartHeight,
+  ).toBe(320);
+  expect(compactOptions('C4Context\nPerson(a,"用户")').c4?.width).toBe(124);
+});
+it.each([
+  "---\nconfig: {}\n---\njourney\nA: 5",
+  "xychart\nbar [1,2,3,4,5,6,7,8,9]",
+  "journey\n一个过长的步骤说明: 5: 用户",
+  "sankey\nVeryLongName,B,3",
+  "C4Context\nBoundary(a) {",
+  "quadrantChart\nquadrant-1 Prioritize",
+])("retains native sizing for %s", (source) => {
+  expect(compactOptions(source)).toEqual({});
+});
