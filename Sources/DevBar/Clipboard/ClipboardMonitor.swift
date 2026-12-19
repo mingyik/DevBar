@@ -48,7 +48,15 @@ final class ClipboardMonitor {
 
   func poll(userInitiated: Bool = false) async {
     guard !busy, !suspended else { return }
-    let metadata = reader.metadata()
+    let metadata: PasteboardMetadata
+    if !userInitiated, let observedCount {
+      guard let changed = reader.changedMetadata(since: observedCount, access: access) else {
+        return
+      }
+      metadata = changed
+    } else {
+      metadata = reader.metadata()
+    }
     access = metadata.access
     if access == .deny { pending = false }
     guard userInitiated || metadata.count != observedCount || (pending && access == .allow) else {

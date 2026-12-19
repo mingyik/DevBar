@@ -35,7 +35,14 @@ extension NSPasteboard {
 
 protocol PasteboardReading: Sendable {
   func metadata() -> PasteboardMetadata
+  func changedMetadata(since count: Int, access: PasteboardMetadata.Access) -> PasteboardMetadata?
   func read() -> [ClipboardPayload]
+}
+
+extension PasteboardReading {
+  func changedMetadata(since count: Int, access: PasteboardMetadata.Access) -> PasteboardMetadata? {
+    metadata()
+  }
 }
 
 /// Holds a name, not a cross-thread AppKit object. Content reads run on a worker.
@@ -48,6 +55,13 @@ struct SystemPasteboardReader: PasteboardReading {
     return PasteboardMetadata(
       count: board.changeCount,
       types: (board.types ?? []).map(\.rawValue), access: board.devbarAccessBehavior)
+  }
+
+  func changedMetadata(since count: Int, access: PasteboardMetadata.Access) -> PasteboardMetadata? {
+    let board = NSPasteboard(name: name)
+    // Avoid requesting the list of advertised types on every idle tick.
+    guard board.changeCount != count || board.devbarAccessBehavior != access else { return nil }
+    return metadata()
   }
 
   static let imageTypes: [NSPasteboard.PasteboardType] = [

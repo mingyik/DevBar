@@ -174,3 +174,52 @@ func clipboardDropsInvalidatedRead(reason: String) async {
   await monitor.poll()
   #expect(captures == 1)
 }
+
+@MainActor @Test func clipboardIdlePollStillDetectsPermissionChangesAndCopies() throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let reader = SystemPasteboardReader(name: board.name)
+  let initial = reader.metadata()
+  #expect(reader.changedMetadata(since: initial.count, access: initial.access) == nil)
+  let other: PasteboardMetadata.Access = initial.access == .ask ? .allow : .ask
+  #expect(reader.changedMetadata(since: initial.count, access: other) != nil)
+  board.clearContents()
+  board.setString("fixture", forType: .string)
+  let change = try #require(reader.changedMetadata(since: initial.count, access: initial.access))
+  #expect(change.types.contains(NSPasteboard.PasteboardType.string.rawValue))
+}
+
+@MainActor @Test func clipboardHistoryReusesImageUntilReleased() async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let controller = ClipboardController(
+    theme: ThemeManager(), directory: root, startMonitoring: false)
+  let data = try #require(
+    NSImage(size: NSSize(width: 8, height: 8), flipped: false) { _ in true }.tiffRepresentation)
+  let image = try #require(
+    ClipboardCapture(payloads: [
+      ClipboardPayload(type: NSPasteboard.PasteboardType.tiff.rawValue, data: data)
+    ]))
+  await controller.record(image, source: nil)
+  let id = try #require(controller.items.first?.id)
+  let thumb = try #require(controller.thumbnails[id])
+  let text = try #require(
+    ClipboardCapture(payloads: [
+      ClipboardPayload(type: NSPasteboard.PasteboardType.string.rawValue, data: Data("test".utf8))
+    ]))
+  await controller.record(text, source: nil)
+  #expect(controller.thumbnails[id] === thumb)
+  await controller.record(image, source: nil)
+  #expect(controller.items.first?.id == id)
+  #expect(controller.thumbnails[id] === thumb)
+  #expect(controller.previewTexts.values.contains("test"))
+  controller.releaseVisualCaches()
+  #expect(controller.originals.isEmpty && controller.thumbnails.isEmpty)
+  await controller.restoreVisualCaches()
+  #expect(controller.thumbnails[id] != nil && controller.thumbnails[id] !== thumb)
+  await controller.clear()
+  #expect(
+    controller.originals.isEmpty && controller.thumbnails.isEmpty && controller.previewTexts.isEmpty
+  )
+}

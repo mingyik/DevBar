@@ -90,6 +90,9 @@ final class ClipboardController {
   func reopenStorage() async throws {
     let replacement = try ClipboardStore(
       directory: DataLocations.root.appending(path: "Paste"), historyLimit: historyLimit)
+    originals.removeAll()
+    thumbnails.removeAll()
+    previewTexts.removeAll()
     store = replacement
     await reload()
   }
@@ -137,15 +140,25 @@ final class ClipboardController {
     reloadGeneration += 1
     let generation = reloadGeneration
     let updated = await store.items
+    guard generation == reloadGeneration else { return }
+    // Stored representations are immutable for an ID, even when a duplicate moves to the top.
+    var reused: [UUID: [ClipboardPayload]] = [:]
     var payloads: [UUID: [ClipboardPayload]] = [:]
     var images: [UUID: NSImage] = [:]
     for item in updated where retainVisualCaches {
+      guard generation == reloadGeneration else { return }
+      if let cached = originals[item.id] {
+        reused[item.id] = cached
+        images[item.id] = thumbnails[item.id]
+        continue
+      }
       payloads[item.id] = try? await store.payloads(for: item.id)
       if payloads[item.id] == nil { message = Strings.historyReadFailed }
       if item.kind == .image, let data = try? await store.thumbnail(for: item.id) {
         images[item.id] = NSImage(data: data)
       }
     }
+    guard generation == reloadGeneration else { return }
     let previewPayloads = payloads
     let plainTextType = NSPasteboard.PasteboardType.string.rawValue
     let texts = await Task.detached(priority: .utility) {
@@ -177,8 +190,8 @@ final class ClipboardController {
       card.dismiss()
     }
     items = updated
-    originals = payloads
-    previewTexts = texts
+    originals = reused.merging(payloads) { _, new in new }
+    previewTexts = previewTexts.filter { reused[$0.key] != nil }.merging(texts) { _, new in new }
     thumbnails = images
     needsVisualCacheReload = !retainVisualCaches
     let restoredSelected =
