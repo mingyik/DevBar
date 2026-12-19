@@ -78,7 +78,7 @@ export class DocPage {
   private layoutReadyAt = 0;
   private scrollSource: "editor" | "preview" | null = null;
   private previewScrollBlocks = 0;
-  private pending: Promise<void> = Promise.resolve();
+  private pending: Promise<boolean> = Promise.resolve(false);
   private toggle: HTMLButtonElement;
   private clearButton: HTMLButtonElement;
   private exportButton: HTMLButtonElement;
@@ -611,15 +611,18 @@ export class DocPage {
     this.shell.preview.classList.toggle("document-preview-pending", pending);
   }
 
+  private currentRenderKey() {
+    return `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.text}`;
+  }
   async render() {
     this.released = false;
     while (performance.now() < this.layoutReadyAt) {
       await new Promise<void>((resolve) =>
         setTimeout(resolve, this.layoutReadyAt - performance.now()),
       );
-      if (this.released) return;
+      if (this.released) return false;
     }
-    if (!this.previewAllowed) return;
+    if (!this.previewAllowed) return false;
     if (!this.locked) this.setMode(detectDocMode(this.shell.text));
     this.shell.preview.classList.toggle(
       "large",
@@ -629,25 +632,30 @@ export class DocPage {
       "pure-mermaid",
       this.mode === "mermaid",
     );
-    const key = `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.text}`;
+    const key = this.currentRenderKey();
     if (key === this.renderKey) return this.pending;
     this.renderKey = key;
     const documentId = this.documentID;
     const finishRenderingPreview = this.blockPreviewScroll();
-    this.pending = renderDocument(this.shell.preview, this.text(), {
-      theme: this.theme(),
-      mode: this.mode,
-      documentId,
-      loadImage: async (address) => {
-        const reply = await post("doc.image", {
-          address,
-          documentId,
-        });
-        return typeof reply.source === "string" ? reply.source : undefined;
+    const pending: Promise<boolean> = renderDocument(
+      this.shell.preview,
+      this.text(),
+      {
+        theme: this.theme(),
+        mode: this.mode,
+        documentId,
+        loadImage: async (address) => {
+          const reply = await post("doc.image", {
+            address,
+            documentId,
+          });
+          return typeof reply.source === "string" ? reply.source : undefined;
+        },
       },
-    })
+    )
       .then(() => {
-        if (this.released || this.renderKey !== key) return;
+        if (this.released || this.pending !== pending || this.renderKey !== key)
+          return false;
         for (const diagram of Array.from(
           this.shell.preview.querySelectorAll<HTMLElement>(".mmd"),
         )) {
@@ -660,15 +668,18 @@ export class DocPage {
           button.classList.add("diagram-copy");
           diagram.append(button);
         }
+        return true;
       })
       .catch(() => {
-        if (this.renderKey === key) {
+        if (this.pending === pending && this.renderKey === key) {
           this.renderKey = "";
           this.shell.updateInfo(strings.previewFailed);
         }
+        return false;
       })
       .finally(finishRenderingPreview);
-    return this.pending;
+    this.pending = pending;
+    return pending;
   }
   refresh() {
     if (
@@ -715,9 +726,15 @@ export class DocPage {
     const restoreSource = this.display === "source";
     if (restoreSource) this.shell.setDisplay("preview");
     try {
-      await this.render();
-      await this.pending;
-      if (!this.shell.root.hidden && !this.released)
+      const revision = this.importRevision;
+      const ready = await this.render();
+      if (
+        ready &&
+        revision === this.importRevision &&
+        this.renderKey === this.currentRenderKey() &&
+        !this.shell.root.hidden &&
+        !this.released
+      )
         await exportPreview(this.shell, undefined, format);
     } catch {
       this.shell.updateInfo(

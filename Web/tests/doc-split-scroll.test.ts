@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { renderDocument } from "../src/doc/document";
+import { exportPreview } from "../src/preview/export";
 import { DocPage } from "../src/doc/page";
 
+vi.mock("../src/preview/export", () => ({ exportPreview: vi.fn() }));
 vi.mock("../src/doc/document", () => ({
   renderDocument: vi.fn(),
 }));
@@ -43,7 +45,14 @@ function splitPage(focused = false) {
     mode: "markdown",
     renderKey: "",
     previewScrollBlocks: 0,
-    shell: { view, preview, text: "# Heading" },
+    exportButton: { disabled: false },
+    shell: {
+      view,
+      preview,
+      root: { hidden: false },
+      updateInfo: vi.fn(),
+      text: "# Heading",
+    },
     text: () => "# Heading",
   }) as DocPage;
   const nextFrame = () => {
@@ -128,4 +137,28 @@ it("keeps reverse scrolling blocked until overlapping renders have settled", asy
   nextFrame();
   page["syncSplitScroll"]("preview");
   expect(editor.scrollTop).toBe(300);
+});
+
+it.each(["png", "pdf", "html"] as const)(
+  "blocks stale %s exports on render failure and permits a retry",
+  async (format) => {
+    const { page } = splitPage();
+    vi.mocked(renderDocument)
+      .mockRejectedValueOnce(new Error("render failed"))
+      .mockResolvedValueOnce(undefined);
+    await page.export(format);
+    expect(exportPreview).not.toHaveBeenCalled();
+    await page.export(format);
+    expect(exportPreview).toHaveBeenCalledOnce();
+  },
+);
+it("does not export a document replaced during rendering", async () => {
+  const { page } = splitPage();
+  const wait = deferred();
+  vi.mocked(renderDocument).mockReturnValueOnce(wait.promise);
+  const result = page.export("pdf");
+  Object.assign(page, { importRevision: 1 });
+  wait.resolve();
+  await result;
+  expect(exportPreview).not.toHaveBeenCalled();
 });
