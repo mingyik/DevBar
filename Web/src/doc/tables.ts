@@ -43,6 +43,12 @@ export function prepareTables(root: DocumentFragment): void {
         const value = cell.textContent?.trim() ?? "";
         if (
           cell.tagName === "TD" &&
+          /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Hangul}]/u.test(value) &&
+          value.length >= 16
+        )
+          cell.classList.add("long-description");
+        if (
+          cell.tagName === "TD" &&
           (dateValue.test(value) || numericValue.test(value))
         ) {
           cell.classList.add("single-line-value");

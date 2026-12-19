@@ -69,3 +69,17 @@
   background: var(--scroll-thumb);
   border-radius: 3px;
 }
+
+@container (max-width: 520px) {
+  .prose th,
+  .prose td {
+    min-width: 3em;
+    padding-inline: 6px;
+  }
+  .prose td:not(.single-line-value) code {
+    overflow-wrap: anywhere;
+  }
+  .prose td.long-description {
+    min-width: min(12em, 44cqi);
+  }
+}
