@@ -82,10 +82,11 @@ const SELF_LABEL_OFFSET = 8;
 const NOTE_PADDING_X = 10;
 const NOTE_PADDING_Y = 4;
 const NOTE_WRAP_WIDTH = 240;
+const NOTE_SIDE_GAP = 12;
 const NOTE_AFTER = 8;
 const NOTE_TONES = {
   light: { fill: "0.42", stroke: "0.6" },
-  dark: { fill: "0.18", stroke: "0.62" },
+  dark: { fill: "0.14", stroke: "0.54" },
 } as const;
 const FRAME_TAB_PADDING_X = 8;
 const FRAME_PADDING_BOTTOM = 4;
@@ -390,7 +391,7 @@ function applyTextLayout(
       node.width = maxLineWidth(node.lines, measureText);
     } else if (node.kind === "note") {
       node.lines = wrapLines(node.lines, NOTE_WRAP_WIDTH, measureText);
-      node.width = maxLineWidth(node.lines, measureText);
+      node.width = maxLineWidth(node.lines, measureText) + NOTE_PADDING_X * 2;
     } else {
       for (const branch of node.branches) {
         const label = bracketLabel(branch.label);
@@ -481,12 +482,10 @@ function solveColumns(
           addSpan(node.from, node.to, node.width + MESSAGE_LABEL_PADDING);
         }
       } else if (node.kind === "note") {
-        node.lines = wrapLines(node.lines, NOTE_WRAP_WIDTH, measure);
-        node.width = maxLineWidth(node.lines, measure) + NOTE_PADDING_X * 2;
         if (node.placement === 0 && node.from > 0)
-          addSpan(node.from - 1, node.from, node.width + 20);
+          addSpan(node.from - 1, node.from, node.width + NOTE_SIDE_GAP * 2);
         if (node.placement === 1 && node.from < actors.length - 1)
-          addSpan(node.from, node.from + 1, node.width + 20);
+          addSpan(node.from, node.from + 1, node.width + NOTE_SIDE_GAP * 2);
         if (node.placement === 2 && node.from === node.to) {
           if (node.from > 0)
             addSpan(node.from - 1, node.from, node.width / 2 + 16);
@@ -611,10 +610,10 @@ function readColors(
     labelText: readColor(variables, "labelTextColor", "textColor"),
     loopText: readColor(variables, "loopTextColor", "textColor"),
     noteBkg: dark
-      ? readColor(variables, "sectionBkgColor", "noteBkgColor")
+      ? readColor(variables, "cScaleInv10", "sectionBkgColor")
       : readColor(variables, "noteBkgColor", "secondaryColor"),
     noteBorder: dark
-      ? readColor(variables, "sectionBkgColor", "noteBorderColor")
+      ? readColor(variables, "cScalePeer7", "sectionBkgColor")
       : readColor(variables, "noteBorderColor", "lineColor"),
     noteText: dark
       ? readColor(variables, "textColor", "actorTextColor")
@@ -752,6 +751,8 @@ export function renderSequenceDiagram(
   const frameLayers: string[] = [];
   const messageLayers: string[] = [];
   const noteLayers: string[] = [];
+  // A translucent note must not reveal dashed lines behind its text.
+  const lifelineGaps = columns.x.map((): [number, number][] => []);
   const layout = (items: SequenceNode[], cursor: number): number => {
     for (const node of items) {
       if (node.kind === "message") {
@@ -828,12 +829,16 @@ export function renderSequenceDiagram(
         const boxHeight = node.lines.length * lineHeight + NOTE_PADDING_Y * 2;
         const left =
           node.placement === 0
-            ? columns.x[node.from] - columns.half[node.from] - 12 - node.width
+            ? columns.x[node.from] - NOTE_SIDE_GAP - node.width
             : node.placement === 1
-              ? columns.x[node.from] + columns.half[node.from] + 12
+              ? columns.x[node.from] + NOTE_SIDE_GAP
               : (columns.x[node.from] + columns.x[node.to]) / 2 -
                 node.width / 2;
         expand(left, left + node.width);
+        columns.x.forEach((x, index) => {
+          if (left <= x && x <= left + node.width)
+            lifelineGaps[index].push([cursor, cursor + boxHeight]);
+        });
         noteLayers.push(
           `<rect class="note" x="${formatNumber(left)}" y="${formatNumber(
             cursor,
@@ -846,11 +851,11 @@ export function renderSequenceDiagram(
           }" stroke-width="1"/>`,
           textElement(
             node.lines,
-            left + NOTE_PADDING_X,
+            left + node.width / 2,
             cursor + NOTE_PADDING_Y,
             lineHeight,
             baseline,
-            "start",
+            "middle",
             "noteText",
             colors.noteText,
           ),
@@ -973,14 +978,14 @@ export function renderSequenceDiagram(
     );
   };
   const lifeLines = columns.x
-    .map(
-      (column) =>
-        `<path class="actor-line" d="M ${formatNumber(column)} ${formatNumber(
-          columns.actorHeight,
-        )} L ${formatNumber(column)} ${formatNumber(
-          bottomBoxTop,
-        )}" fill="none" stroke="${colors.actorLine}" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.38"/>`,
-    )
+    .map((column, index) => {
+      const x = formatNumber(column);
+      let path = `M ${x} ${formatNumber(columns.actorHeight)}`;
+      for (const [top, bottom] of lifelineGaps[index])
+        path += ` L ${x} ${formatNumber(top)} M ${x} ${formatNumber(bottom)}`;
+      path += ` L ${x} ${formatNumber(bottomBoxTop)}`;
+      return `<path class="actor-line" d="${path}" fill="none" stroke="${colors.actorLine}" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.38"/>`;
+    })
     .join("");
   const topActors = actors
     .map((_, index) => actorBox(index, 0, "actor-top"))

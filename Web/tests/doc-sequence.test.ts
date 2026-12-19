@@ -175,7 +175,8 @@ it("adapts note tone, compact padding and text contrast between themes", () => {
     noteBorderColor: "light-border",
     noteTextColor: "light-text",
     textColor: "dark-text",
-    sectionBkgColor: "dark-warm",
+    cScaleInv10: "dark-warm",
+    cScalePeer7: "dark-gold",
   };
   const light = renderSequenceDiagram(sampleData(), {
     theme: "light",
@@ -192,8 +193,8 @@ it("adapts note tone, compact padding and text contrast between themes", () => {
     themeVariables: variables,
     measureText: measure,
   })!;
-  expect(dark).toContain('fill="dark-warm" fill-opacity="0.18"');
-  expect(dark).toContain('stroke="dark-warm" stroke-opacity="0.62"');
+  expect(dark).toContain('fill="dark-warm" fill-opacity="0.14"');
+  expect(dark).toContain('stroke="dark-gold" stroke-opacity="0.54"');
   expect(dark).toContain('fill="dark-text"');
   expect(dark).toContain('stroke-dasharray="3 4" stroke-opacity="0.38"');
 });
@@ -284,4 +285,43 @@ it("extracts supported parser data and falls back to null for complex diagrams",
       getCreatedActors: () => new Map([["C", 0]]),
     }),
   ).toBeNull();
+});
+it("centers multiline notes and interrupts only covered lifelines", () => {
+  const data = sampleData();
+  data.messages = [data.messages[0]];
+  const svg = render(data);
+  const [, x, y, w, h] =
+    /class="note" x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/.exec(
+      svg,
+    )!;
+  const center = Number(x) + Number(w) / 2;
+  expect(count(svg, /class="noteText"[^>]+text-anchor="middle"/g)).toBe(2);
+  expect(svg.split(`class="noteText" x="${center}"`)).toHaveLength(3);
+  expect(svg).toContain(
+    `L ${center} ${y} M ${center} ${Number(y) + Number(h)}`,
+  );
+  expect(count(svg, /class="actor-line" d="M [^"]+ M /g)).toBe(1);
+});
+it("keeps side notes between adjacent lifelines even with wide actor boxes", () => {
+  const data = sampleData();
+  data.messages = [0, 1].map((placement) => ({
+    type: 2,
+    from: "B",
+    to: "B",
+    placement,
+    message: "较长的侧边注释需要避让相邻的生命线",
+  }));
+  const svg = render(data);
+  const [a, b, c] = Array.from(
+    svg.matchAll(/class="actor-line" d="M ([^ ]+)/g),
+    (m) => Number(m[1]),
+  );
+  const [left, right] = Array.from(
+    svg.matchAll(/class="note" x="([^"]+)"[^>]+width="([^"]+)"/g),
+    (m) => [Number(m[1]), Number(m[1]) + Number(m[2])],
+  );
+  expect(left[0]).toBeGreaterThan(a);
+  expect(left[1]).toBeLessThan(b);
+  expect(right[0]).toBeGreaterThan(b);
+  expect(right[1]).toBeLessThan(c);
 });
