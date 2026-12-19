@@ -62,10 +62,10 @@ it("compact spacing is scoped to diagram types with safe layout controls", () =>
     diagramMarginX: 30,
     diagramMarginY: 8,
     actorMargin: 24,
-    boxMargin: 4,
-    boxTextMargin: 3,
+    boxMargin: 14,
+    boxTextMargin: 5,
     noteMargin: 6,
-    messageMargin: 18,
+    messageMargin: 20,
   });
   expect(options.gantt).toEqual({ useMaxWidth: false, useWidth: 800 });
   expect(options.journey).toEqual({ textPlacement: "tspan" });

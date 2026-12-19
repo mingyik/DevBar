@@ -1,7 +1,11 @@
 import type { MermaidConfig } from "mermaid";
 import type { Theme } from "./highlight";
 import { BoundedTextCache } from "../bounded-text-cache";
-import { extractSequenceData, renderSequenceDiagram } from "./sequence";
+import {
+  extractSequenceData,
+  renderSequenceDiagram,
+  styleNativeSequence,
+} from "./sequence";
 export const LAYOUT = "dagre" as const;
 export const SYSTEM_FONT = "-apple-system, BlinkMacSystemFont, sans-serif";
 const MIN_DIAGRAM_SCALE = 0.88;
@@ -58,10 +62,10 @@ export function mermaidOptions(theme: Theme): MermaidConfig {
       actorMargin: 24,
       width: 110,
       height: 40,
-      boxMargin: 4,
-      boxTextMargin: 3,
+      boxMargin: 14,
+      boxTextMargin: 5,
       noteMargin: 6,
-      messageMargin: 18,
+      messageMargin: 20,
     },
     suppressErrorRendering: true,
     secure: [
@@ -164,7 +168,10 @@ function correctKnownContrast(
   }
   return template.innerHTML;
 }
-export function normalizeSvg(svg: string): string {
+export function normalizeSvg(
+  svg: string,
+  sequence?: { theme: Theme; variables: Record<string, unknown> },
+): string {
   const template = document.createElement("template");
   template.innerHTML = svg;
   const root = template.content.querySelector("svg");
@@ -181,6 +188,7 @@ export function normalizeSvg(svg: string): string {
     box[3] <= 0
   )
     throw new Error("图表尺寸无效");
+  if (sequence) styleNativeSequence(root, sequence.theme, sequence.variables);
   root.style.removeProperty("max-width");
   root.style.removeProperty("width");
   root.style.removeProperty("height");
@@ -230,7 +238,12 @@ async function generate(source: string, theme: Theme): Promise<string> {
     }
   }
   const { svg } = await m.render("mmd-" + ++nonce, source);
-  let normalized = normalizeSvg(svg);
+  let normalized = normalizeSvg(
+    svg,
+    parsed.diagramType === "sequence"
+      ? { theme, variables: m.mermaidAPI.getConfig().themeVariables ?? {} }
+      : undefined,
+  );
   const contrastKind = textContrastKind(source, theme);
   if (contrastKind)
     normalized = correctKnownContrast(

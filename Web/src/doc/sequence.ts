@@ -58,7 +58,7 @@ interface FrameBranch {
 }
 interface FrameNode {
   kind: "frame";
-  frameKind: "loop" | "alt" | "opt";
+  frameKind: "loop" | "alt" | "opt" | "par";
   branches: FrameBranch[];
   coverage: number[];
   left: number;
@@ -70,11 +70,11 @@ const ACTOR_MIN_WIDTH = 76;
 const ACTOR_COLUMN_GAP = 24;
 const ACTOR_TO_CONTENT_GAP = 12;
 const CONTENT_TO_ACTOR_GAP = 12;
-const HORIZONTAL_PADDING = 30;
+const HORIZONTAL_PADDING = 12;
 const VERTICAL_PADDING = 8;
 const LINE_HEIGHT_RATIO = 1.25;
-const MESSAGE_LABEL_PADDING = 10;
-const MESSAGE_GAP_AFTER = 8;
+const MESSAGE_LABEL_PADDING = 22;
+const MESSAGE_GAP_AFTER = 11;
 const MESSAGE_LABEL_TO_LINE = 2;
 const SELF_LOOP_WIDTH = 24;
 const SELF_LOOP_HEIGHT = 18;
@@ -91,19 +91,21 @@ const NOTE_TONES = {
 const FRAME_TAB_PADDING_X = 8;
 const FRAME_PADDING_BOTTOM = 4;
 const FRAME_GAP_AFTER = 6;
-const FRAME_NESTING_INSET = 6;
+
 const FRAME_LABEL_WRAP_WIDTH = 280;
-const FRAME_HEADER_TOP = 2;
+const FRAME_HEADER_TOP = 4;
 const MAX_ARROW_LABEL_WIDTH = 320;
-const SUPPORTED_FRAME_STARTS = new Map<number, "loop" | "alt" | "opt">([
+const SUPPORTED_FRAME_STARTS = new Map<number, FrameNode["frameKind"]>([
   [10, "loop"],
   [12, "alt"],
   [15, "opt"],
+  [19, "par"],
 ]);
-const SUPPORTED_FRAME_ENDS = new Map<number, "loop" | "alt" | "opt">([
+const SUPPORTED_FRAME_ENDS = new Map<number, FrameNode["frameKind"]>([
   [11, "loop"],
   [14, "alt"],
   [16, "opt"],
+  [21, "par"],
 ]);
 let measureContext: CanvasRenderingContext2D | null | undefined;
 
@@ -222,7 +224,9 @@ export function extractSequenceData(db: unknown): SequenceData | null {
     const type = message.type;
     if (
       type === undefined ||
-      ![0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16].includes(type)
+      ![0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21].includes(
+        type,
+      )
     )
       return null;
     if (
@@ -302,7 +306,7 @@ function parseSequenceNodes(
   const stack: { frame: FrameNode }[] = [];
   const currentItems = () =>
     stack.length ? stack[stack.length - 1].frame.branches.at(-1)!.items : root;
-  const openFrame = (frameKind: "loop" | "alt" | "opt", label: string) => {
+  const openFrame = (frameKind: FrameNode["frameKind"], label: string) => {
     const frame: FrameNode = {
       kind: "frame",
       frameKind,
@@ -358,9 +362,9 @@ function parseSequenceNodes(
       openFrame(startKind, message.message ?? "");
       continue;
     }
-    if (type === 13) {
+    if (type === 13 || type === 20) {
       const top = stack.at(-1)?.frame;
-      if (!top || top.frameKind !== "alt") return null;
+      if (!top || top.frameKind !== (type === 13 ? "alt" : "par")) return null;
       top.branches.push({
         label: message.message ?? "",
         lines: [],
@@ -528,6 +532,13 @@ function solveColumns(
   for (let i = 0; i < gaps.length; i += 1) x.push(x[i] + gaps[i]);
   return { x, half, actorLines, actorHeight };
 }
+function noteLeft(node: NoteNode, x: number[]): number {
+  return node.placement === 0
+    ? x[node.from] - NOTE_SIDE_GAP - node.width
+    : node.placement === 1
+      ? x[node.from] + NOTE_SIDE_GAP
+      : (x[node.from] + x[node.to]) / 2 - node.width / 2;
+}
 function measureFrameBounds(
   frame: FrameNode,
   x: number[],
@@ -539,10 +550,22 @@ function measureFrameBounds(
   let right = Math.max(...indexes.map((index) => x[index] + half[index]));
   for (const branch of frame.branches) {
     for (const node of branch.items) {
+      if (node.kind === "message" && node.from === node.to)
+        right = Math.max(
+          right,
+          x[node.from] +
+            Math.max(SELF_LOOP_WIDTH, SELF_LABEL_OFFSET + node.width) +
+            8,
+        );
+      if (node.kind === "note") {
+        const start = noteLeft(node, x);
+        left = Math.min(left, start - 8);
+        right = Math.max(right, start + node.width + 8);
+      }
       if (node.kind !== "frame") continue;
       const child = measureFrameBounds(node, x, half, tabWidth);
-      left = Math.min(left, child.left - FRAME_NESTING_INSET);
-      right = Math.max(right, child.right + FRAME_NESTING_INSET);
+      left = Math.min(left, child.left);
+      right = Math.max(right, child.right);
     }
   }
   const longestLabel = Math.max(
@@ -563,6 +586,22 @@ function measureFrameBounds(
   frame.left = left;
   frame.right = right;
   return { left, right };
+}
+// Nested groups that span the same lanes share their parent's edges.
+function alignFrames(frame: FrameNode) {
+  for (const branch of frame.branches) {
+    for (const child of branch.items) {
+      if (child.kind !== "frame") continue;
+      if (
+        child.coverage[0] === frame.coverage[0] &&
+        child.coverage.at(-1) === frame.coverage.at(-1)
+      ) {
+        child.left = frame.left;
+        child.right = frame.right;
+      }
+      alignFrames(child);
+    }
+  }
 }
 interface Colors {
   actorBkg: string;
@@ -621,6 +660,33 @@ function readColors(
     line: readColor(variables, "lineColor", "textColor"),
     text: readColor(variables, "textColor", "lineColor"),
   };
+}
+export function styleNativeSequence(
+  root: SVGSVGElement,
+  theme: "dark" | "light",
+  variables: Record<string, unknown>,
+) {
+  const colors = readColors(variables, theme);
+  const tone = NOTE_TONES[theme];
+  for (const line of Array.from(
+    root.querySelectorAll<SVGElement>(".actor-line"),
+  )) {
+    line.style.strokeDasharray = "3 4";
+    line.style.strokeOpacity = "0.38";
+  }
+  for (const rect of Array.from(
+    root.querySelectorAll<SVGElement>("rect.note"),
+  )) {
+    rect.style.setProperty("fill", colors.noteBkg, "important");
+    rect.style.setProperty("stroke", colors.noteBorder, "important");
+    rect.style.fillOpacity = tone.fill;
+    rect.style.strokeOpacity = tone.stroke;
+  }
+  for (const text of Array.from(
+    root.querySelectorAll<SVGElement>(".noteText, .noteText > tspan"),
+  )) {
+    text.style.setProperty("fill", colors.noteText, "important");
+  }
 }
 function escapeXml(text: string): string {
   return text
@@ -737,8 +803,10 @@ export function renderSequenceDiagram(
   const tabWidth = (label: string) =>
     measureText(label) + FRAME_TAB_PADDING_X * 2;
   for (const node of parsed.nodes)
-    if (node.kind === "frame")
+    if (node.kind === "frame") {
       measureFrameBounds(node, columns.x, columns.half, tabWidth);
+      alignFrames(node);
+    }
   const theme = options.theme ?? "light";
   const colors = readColors(options.themeVariables, theme);
   const noteTone = NOTE_TONES[theme];
@@ -751,8 +819,18 @@ export function renderSequenceDiagram(
   const frameLayers: string[] = [];
   const messageLayers: string[] = [];
   const noteLayers: string[] = [];
-  // A translucent note must not reveal dashed lines behind its text.
+  // Keep the original label positions and break only the lines behind them.
   const lifelineGaps = columns.x.map((): [number, number][] => []);
+  function avoidLines(
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+  ) {
+    columns.x.forEach((x, index) => {
+      if (x >= left && x <= right) lifelineGaps[index].push([top, bottom]);
+    });
+  }
   const layout = (items: SequenceNode[], cursor: number): number => {
     for (const node of items) {
       if (node.kind === "message") {
@@ -802,6 +880,13 @@ export function renderSequenceDiagram(
           const arrowY = textTop + linesHeight + MESSAGE_LABEL_TO_LINE;
           const center = (fromX + toX) / 2;
           const endX = toX - direction * 6;
+          if (Math.abs(node.to - node.from) > 1)
+            avoidLines(
+              center - node.width / 2 - 2,
+              center + node.width / 2 + 2,
+              textTop,
+              textTop + linesHeight,
+            );
           expand(center - node.width / 2, center + node.width / 2);
           messageLayers.push(
             textElement(
@@ -827,18 +912,9 @@ export function renderSequenceDiagram(
         }
       } else if (node.kind === "note") {
         const boxHeight = node.lines.length * lineHeight + NOTE_PADDING_Y * 2;
-        const left =
-          node.placement === 0
-            ? columns.x[node.from] - NOTE_SIDE_GAP - node.width
-            : node.placement === 1
-              ? columns.x[node.from] + NOTE_SIDE_GAP
-              : (columns.x[node.from] + columns.x[node.to]) / 2 -
-                node.width / 2;
+        const left = noteLeft(node, columns.x);
         expand(left, left + node.width);
-        columns.x.forEach((x, index) => {
-          if (left <= x && x <= left + node.width)
-            lifelineGaps[index].push([cursor, cursor + boxHeight]);
-        });
+        avoidLines(left, left + node.width, cursor, cursor + boxHeight);
         noteLayers.push(
           `<rect class="note" x="${formatNumber(left)}" y="${formatNumber(
             cursor,
@@ -862,6 +938,7 @@ export function renderSequenceDiagram(
         );
         cursor += boxHeight + NOTE_AFTER;
       } else {
+        expand(node.left, node.right);
         const frameTop = cursor;
         const tabHeight = lineHeight + 2;
         const kindTextWidth = tabWidth(node.frameKind);
@@ -896,6 +973,13 @@ export function renderSequenceDiagram(
             columns.x,
             node.left + kindTextWidth + 6,
           );
+          if (branch.width > 0)
+            avoidLines(
+              center - branch.width / 2 - 2,
+              center + branch.width / 2 + 2,
+              labelTop,
+              labelTop + branch.lines.length * lineHeight,
+            );
           if (branch.lines.length > 0)
             frameLayers.push(
               textElement(

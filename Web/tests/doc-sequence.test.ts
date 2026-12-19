@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   extractSequenceData,
+  styleNativeSequence,
   renderSequenceDiagram,
   type SequenceData,
 } from "../src/doc/sequence";
@@ -252,7 +253,7 @@ it("extracts supported parser data and falls back to null for complex diagrams",
   expect(
     extractSequenceData({
       ...base,
-      getMessages: () => [{ type: 19, message: "parallel" }],
+      getMessages: () => [{ type: 17, message: "activation" }],
     }),
   ).toBeNull();
   expect(
@@ -324,4 +325,76 @@ it("keeps side notes between adjacent lifelines even with wide actor boxes", () 
   expect(left[1]).toBeLessThan(b);
   expect(right[0]).toBeGreaterThan(b);
   expect(right[1]).toBeLessThan(c);
+});
+it("keeps parallel branches compact and breaks intermediate lifelines behind labels", () => {
+  const data = sampleData();
+  data.messages = [
+    { type: 19, message: "并行准备" },
+    {
+      type: 0,
+      from: "A",
+      to: "C",
+      message: "Preflight requestConsentInfoUpdate",
+    },
+    { type: 20, message: "后台准备" },
+    { type: 0, from: "A", to: "A", message: "等待 Active" },
+    { type: 21 },
+  ];
+  const svg = render(data);
+  expect(svg).toContain(">par</text>");
+  expect(svg).toContain("[后台准备]");
+  expect(svg).toMatch(/class="actor-line" d="M [^"]+ M /);
+  data.messages[2].type = 13;
+  expect(render(data)).toBeNull();
+});
+it("applies the same warm note palette to native sequence fallback", () => {
+  function styled() {
+    return {
+      style: {
+        fillOpacity: "",
+        strokeOpacity: "",
+        setProperty(key: string, value: string) {
+          Object.assign(this, { [key]: value });
+        },
+      },
+    };
+  }
+  const rect = styled(),
+    label = styled();
+  const root = {
+    querySelectorAll(selector: string) {
+      if (selector === "rect.note") return [rect];
+      if (selector.includes(".noteText")) return [label];
+      return [];
+    },
+  };
+  styleNativeSequence(root as unknown as SVGSVGElement, "dark", {
+    ...colors,
+    cScaleInv10: "warm",
+    cScalePeer7: "gold",
+  });
+  expect(rect.style).toMatchObject({
+    fill: "warm",
+    stroke: "gold",
+    fillOpacity: "0.14",
+  });
+  expect(label.style).toMatchObject({ fill: colors.textColor });
+});
+it("aligns nested parallel and alternative frames spanning the same lanes", () => {
+  const data = sampleData();
+  data.messages = [
+    { type: 19, message: "并行准备" },
+    { type: 12, message: "当前候选有效" },
+    { type: 0, from: "A", to: "B", message: "准备" },
+    { type: 14 },
+    { type: 21 },
+  ];
+  const frames = Array.from(
+    render(data).matchAll(
+      /<rect class="loopLine" x="([^"]+)"[^>]*width="([^"]+)"/g,
+    ),
+    (m) => m.slice(1),
+  );
+  expect(frames).toHaveLength(2);
+  expect(frames[0]).toEqual(frames[1]);
 });
