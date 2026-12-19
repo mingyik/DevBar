@@ -126,10 +126,14 @@ export function createBlockParser(md: MarkdownIt) {
   }
   function full(text: string, lines: string[]) {
     const env: Record<string, unknown> = {};
-    const groups = topLevelGroups(md.parse(text, env));
+    const tokens = md.parse(text, env);
+    // Raw HTML can open a container in one block and close it several blocks
+    // later. Let the HTML parser balance the complete fragment before sanitizing.
+    const hasHTML = tokens.some((token) => token.type === "html_block");
+    const groups = hasHTML ? [tokens] : topLevelGroups(tokens);
     const blocks = groups.map(render);
     const paragraphs = new Map<number, number>();
-    if (!env.references && !text.includes("\r")) {
+    if (!hasHTML && !env.references && !text.includes("\r")) {
       groups.forEach(([first], index) => {
         if (first.type !== "paragraph_open" || !first.map) return;
         const [start, end] = first.map;
@@ -159,6 +163,9 @@ export function createMarkdownPreview(
   }).use(taskLists);
   const purifier = createDOMPurify(doc.defaultView!);
   const blockCache = new BoundedTextCache(256, 16 * 1024 * 1024);
+  // The active preview already holds these strings. Keep references only for
+  // its last completed render so long documents cannot churn the FIFO on edits.
+  let active: { theme: Theme; html: Map<string, string> } | undefined;
   const pendingBlocks = new Map<string, Promise<string>>();
   let memoryGeneration = 0;
   let lastText: string | undefined,
@@ -272,7 +279,9 @@ export function createMarkdownPreview(
     const pending: Promise<void>[] = [];
     rawBlocks.forEach((block, index) => {
       const cacheKey = `${theme}\0${block.raw}`;
-      const hit = blockCache.get(cacheKey);
+      const hit =
+        (active?.theme === theme ? active.html.get(block.raw) : undefined) ??
+        blockCache.get(cacheKey);
       if (hit !== undefined) {
         ready[index] = {
           key: block.raw,
@@ -311,9 +320,17 @@ export function createMarkdownPreview(
     });
     if (pending.length > 0) await Promise.all(pending);
     if (!isCurrent()) return null;
-    return ready as PreviewBlock[];
+    const blocks = ready as PreviewBlock[];
+    if (generation === memoryGeneration) {
+      active = {
+        theme,
+        html: new Map(blocks.map((block) => [block.key, block.html])),
+      };
+    }
+    return blocks;
   }
   function releaseMemory(): void {
+    active = undefined;
     parseBlocks.clear();
     memoryGeneration += 1;
     blockCache.clear();

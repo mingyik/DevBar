@@ -40,3 +40,20 @@ it.each([
   expect(p.parse(b)).toEqual(parser().parse(b));
   expect(p.spy.mock.calls.at(-1)?.[0]).toBe(b);
 });
+
+it("keeps all Markdown inside nested HTML containers across edits", () => {
+  const p = parser();
+  const source =
+    "intro\n\n<details>\n<summary>summary</summary>\n\n**body**\n\n</details>\n\nend";
+  for (const text of [
+    source,
+    source.replace("intro", "updated").replace("body", "changed"),
+  ]) {
+    const blocks = p.parse(text);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].raw).toMatch(
+      /<details>[\s\S]*<strong>.+<\/strong>[\s\S]*<\/details>/,
+    );
+    expect(blocks[0].raw).toContain("<p>end</p>");
+  }
+});
