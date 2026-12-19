@@ -6,7 +6,11 @@ import type { Theme } from "./highlight";
 import type { DocMode } from "./mode";
 const revisions = new WeakMap<HTMLElement, number>();
 const previews = new WeakMap<Document, MarkdownPreview>();
-type BlockState = PreviewBlock & { nodes: Node[] };
+type BlockState = PreviewBlock & {
+  nodes: Node[];
+  missing?: HTMLElement[];
+  retryAt?: number;
+};
 type RootState = {
   theme: Theme;
   mode: DocMode;
@@ -25,6 +29,45 @@ function blockNodes(doc: Document, html: string): Node[] {
   template.innerHTML = html;
   return Array.from(template.content.childNodes);
 }
+async function loadLocalImages(
+  block: BlockState,
+  load: NonNullable<RenderOptions["loadImage"]>,
+  isCurrent: () => boolean,
+) {
+  const pending = block.missing ?? [];
+  const failed: HTMLElement[] = [];
+  for (let start = 0; start < pending.length && isCurrent(); start += 4) {
+    await Promise.all(
+      pending.slice(start, start + 4).map(async (placeholder) => {
+        const address = placeholder.dataset.imageAddress?.trim() ?? "";
+        if (!address || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(address)) return;
+        try {
+          const source = await load(address);
+          if (!isCurrent()) return;
+          if (!source?.startsWith("data:image/")) {
+            failed.push(placeholder);
+            return;
+          }
+          const image = placeholder.ownerDocument.createElement("img");
+          image.alt = placeholder.dataset.imageAlt ?? "";
+          image.src = source;
+          await image.decode();
+          if (!isCurrent()) return;
+          placeholder.replaceWith(image);
+          const index = block.nodes.indexOf(placeholder);
+          if (index !== -1) block.nodes[index] = image;
+        } catch {
+          failed.push(placeholder);
+        }
+      }),
+    );
+  }
+  if (isCurrent()) {
+    block.missing = failed.length ? failed : undefined;
+    // Allow an immediate retry on the next edit, then throttle persistent failures.
+    block.retryAt = block.retryAt === undefined ? 0 : performance.now() + 2000;
+  }
+}
 async function buildBlock(
   root: HTMLElement,
   block: PreviewBlock,
@@ -38,29 +81,15 @@ async function buildBlock(
     await renderMermaidElements(host, options.theme, () => !isCurrent());
     if (!isCurrent()) return null;
   }
+  const result: BlockState = { ...block, nodes: Array.from(host.childNodes) };
   if (options.loadImage && host.querySelector("[data-image-address]")) {
-    const pending = Array.from(
+    result.missing = Array.from(
       host.querySelectorAll<HTMLElement>("[data-image-address]"),
     );
-    for (let start = 0; start < pending.length && isCurrent(); start += 4) {
-      await Promise.all(
-        pending.slice(start, start + 4).map(async (placeholder) => {
-          if (!isCurrent()) return;
-          const source = await options
-            .loadImage?.(placeholder.dataset.imageAddress ?? "")
-            .catch(() => undefined);
-          if (!source?.startsWith("data:image/")) return;
-          const image = doc.createElement("img");
-          image.alt = placeholder.dataset.imageAlt ?? "";
-          image.src = source;
-          await image.decode().catch(() => {});
-          if (isCurrent()) placeholder.replaceWith(image);
-        }),
-      );
-    }
+    await loadLocalImages(result, options.loadImage, isCurrent);
     if (!isCurrent()) return null;
   }
-  return { ...block, nodes: Array.from(host.childNodes) };
+  return result;
 }
 async function renderIncremental(
   root: HTMLElement,
@@ -153,18 +182,27 @@ async function renderIncremental(
       root.insertBefore(fragment, next);
     }
   }
+  const nextBlocks = replacingAll
+    ? newMiddle
+    : [
+        ...oldBlocks.slice(0, prefix),
+        ...newMiddle,
+        ...oldBlocks.slice(oldEnd + 1),
+      ];
   rootStates.set(root, {
     theme: options.theme,
     mode: options.mode,
     documentId: options.documentId,
-    blocks: replacingAll
-      ? newMiddle
-      : [
-          ...oldBlocks.slice(0, prefix),
-          ...newMiddle,
-          ...oldBlocks.slice(oldEnd + 1),
-        ],
+    blocks: nextBlocks,
   });
+  if (options.loadImage && !replacingAll) {
+    for (let i = 0; i < nextBlocks.length && isCurrent(); i++) {
+      const block = nextBlocks[i];
+      if (!block.missing || (block.retryAt ?? 0) > performance.now()) continue;
+      if (i >= prefix && i <= newEnd && !retained.has(block)) continue;
+      await loadLocalImages(block, options.loadImage, isCurrent);
+    }
+  }
 }
 /** Web-only entry point. Mode/lock state and clipboard actions belong to the host. */
 export async function renderDocument(

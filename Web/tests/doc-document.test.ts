@@ -105,10 +105,10 @@ class FakeElement extends FakeNode {
       this.childNodes.push(node);
     }
   }
-  querySelector() {
+  querySelector(): unknown {
     return null;
   }
-  querySelectorAll() {
+  querySelectorAll(): unknown[] {
     return [];
   }
 }
@@ -364,5 +364,62 @@ it("keeps unchanged middle nodes attached across disjoint edits including duplic
     }
   } finally {
     state.blocks = undefined;
+  }
+});
+it("retries missing local images after an edit without reloading successful or remote images", async () => {
+  state.blocks = async (text) =>
+    text.split("\n").map((line) => ({ key: line, html: line }));
+  const root = fakeRoot();
+  const draw = async (text: string) =>
+    renderDocument(root, text, {
+      mode: "markdown",
+      theme: "dark",
+      loadImage: load,
+    });
+  const load = vi.fn(async (address: string) =>
+    address === "missing.png" && !available
+      ? undefined
+      : "data:image/png;base64,abc",
+  );
+  let available = false;
+  const placeholders = [
+    "missing.png",
+    "ok.png",
+    "https://invalid.example/a.png",
+  ].map((imageAddress) => ({
+    dataset: { imageAddress },
+    ownerDocument: { createElement: () => ({ decode: async () => {} }) },
+    replaceWith: vi.fn(),
+  }));
+  const query = vi
+    .spyOn(FakeElement.prototype, "querySelector")
+    .mockImplementation(function (this: FakeElement, selector?: string) {
+      return selector === "[data-image-address]" &&
+        this.textContent === "images"
+        ? placeholders[0]
+        : null;
+    });
+  const all = vi
+    .spyOn(FakeElement.prototype, "querySelectorAll")
+    .mockReturnValue(placeholders);
+  try {
+    await draw("images\nfirst");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(placeholders[0].replaceWith).not.toHaveBeenCalled();
+    const original = root.childNodes[0];
+    available = true;
+    await draw("images\nsecond");
+    await draw("images\nthird");
+    expect(root.childNodes[0]).toBe(original);
+    expect(load.mock.calls.map(([url]) => url)).toEqual([
+      "missing.png",
+      "ok.png",
+      "missing.png",
+    ]);
+    expect(placeholders[0].replaceWith).toHaveBeenCalledOnce();
+  } finally {
+    state.blocks = undefined;
+    query.mockRestore();
+    all.mockRestore();
   }
 });
