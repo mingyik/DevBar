@@ -9,6 +9,7 @@ const revisions = new WeakMap<HTMLElement, number>();
 const previews = new WeakMap<Document, MarkdownPreview>();
 type BlockState = PreviewBlock & {
   nodes: Node[];
+  hasDiagram: boolean;
   missing?: HTMLElement[];
   retryAt?: number;
 };
@@ -76,11 +77,16 @@ async function buildBlock(
   const doc = root.ownerDocument;
   const host = doc.createElement("div");
   host.append(...blockNodes(doc, block.html));
-  if (host.querySelector(".mmd[data-src]")) {
+  const hasDiagram = !!host.querySelector(".mmd[data-src]");
+  if (hasDiagram) {
     await renderMermaidElements(host, options.theme, () => !isCurrent());
     if (!isCurrent()) return null;
   }
-  const result: BlockState = { ...block, nodes: Array.from(host.childNodes) };
+  const result: BlockState = {
+    ...block,
+    hasDiagram,
+    nodes: Array.from(host.childNodes),
+  };
   if (options.loadImage && host.querySelector("[data-image-address]")) {
     result.missing = Array.from(
       host.querySelectorAll<HTMLElement>("[data-image-address]"),
@@ -194,6 +200,10 @@ async function renderIncremental(
     documentId: options.documentId,
     blocks: nextBlocks,
   });
+  // The preview ResizeObserver handles width changes. Ordinary prose edits
+  // should not force style and layout reads for every retained SVG.
+  if (newMiddle.some((block) => block.hasDiagram && !retained.has(block)))
+    fitMermaidElements(root);
   if (options.loadImage && !replacingAll) {
     for (let i = 0; i < nextBlocks.length && isCurrent(); i++) {
       const block = nextBlocks[i];
@@ -221,8 +231,6 @@ export async function renderDocument(
     }
     if (typeof preview.renderBlocks === "function") {
       await renderIncremental(root, text, options, preview, revision);
-      if (!isCurrent()) return;
-      fitMermaidElements(root);
       return;
     }
   }

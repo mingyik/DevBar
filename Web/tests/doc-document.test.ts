@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 type MockBlock = { key: string; html: string };
 const state = vi.hoisted(() => ({
+  fit: vi.fn(),
   release: () => {},
   slow: Promise.resolve(),
   blocks: undefined as
@@ -30,7 +31,7 @@ vi.mock("../src/doc/preview", () => ({
   }),
 }));
 vi.mock("../src/doc/mermaid", () => ({
-  fitMermaidElements: () => {},
+  fitMermaidElements: state.fit,
   renderMermaidElements: async () => {},
 }));
 import { renderDocument } from "../src/doc/document";
@@ -218,6 +219,7 @@ it("reuses unchanged block DOM and replaces only edited blocks", async () => {
       theme: "dark",
       mode: "markdown",
     });
+    state.fit.mockClear();
     const first = root.childNodes[0];
     const second = root.childNodes[1];
     expect(root.childNodes.map((node) => node.textContent)).toEqual([
@@ -230,6 +232,7 @@ it("reuses unchanged block DOM and replaces only edited blocks", async () => {
     });
     expect(root.childNodes[0]).toBe(first);
     expect(root.childNodes[1]).not.toBe(second);
+    expect(state.fit).not.toHaveBeenCalled();
     expect(root.childNodes.map((node) => node.textContent)).toEqual([
       "one",
       "two updated",
