@@ -87,14 +87,6 @@
   background: var(--panel-control);
   opacity: 1;
 }
-/* Dense date axes retain readable labels in the diagram's horizontal scroller. */
-.prose .mmd-scroll svg[aria-roledescription="gantt"] {
-  min-width: 800px;
-}
-.snapshot-root.prose .mmd-scroll svg[aria-roledescription="gantt"] {
-  min-width: 0;
-}
-
 .diagram-copy.icon-button:disabled {
   color: var(--icon-disabled);
   opacity: 1;

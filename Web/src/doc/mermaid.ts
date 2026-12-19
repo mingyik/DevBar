@@ -1,3 +1,4 @@
+import { fitDiagram, prepareDiagram } from "./diagram-fit";
 import type { MermaidConfig } from "mermaid";
 import type { Theme } from "./highlight";
 import { BoundedTextCache } from "../bounded-text-cache";
@@ -13,6 +14,7 @@ let library: Promise<(typeof import("mermaid"))["default"]> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 let nonce = 0;
 const cache = new BoundedTextCache(64, 8 * 1024 * 1024);
+const palettes: Partial<Record<Theme, Record<string, unknown>>> = {};
 const backgrounds: Partial<Record<Theme, string>> = {};
 export function loadMermaid() {
   return (library ??= import("mermaid").then((m) => m.default));
@@ -20,7 +22,9 @@ export function loadMermaid() {
 export function mermaidOptions(theme: Theme): MermaidConfig {
   return {
     journey: { textPlacement: "tspan" },
-    gantt: { useMaxWidth: false, useWidth: 800 },
+    gantt: { useMaxWidth: false, useWidth: 640, rightPadding: 44 },
+    timeline: { leftMargin: 24, padding: 14 },
+    c4: { diagramMarginX: 24, diagramMarginY: 24, c4ShapeMargin: 44 },
     startOnLoad: false,
     securityLevel: "strict",
     theme: theme === "dark" ? "dark" : "default",
@@ -32,11 +36,14 @@ export function mermaidOptions(theme: Theme): MermaidConfig {
       htmlLabels: false,
       useMaxWidth: false,
       diagramPadding: 4,
+      minNodeWidth: 0,
+      padding: 8,
       nodeSpacing: 26,
       rankSpacing: 30,
       subGraphTitleMargin: { top: 2, bottom: 4 },
     },
     state: {
+      minNodeWidth: 50,
       useMaxWidth: false,
       nodeSpacing: 26,
       rankSpacing: 30,
@@ -148,6 +155,14 @@ function correctKnownContrast(
       }
     }
   }
+  if (kind === "c4" && typeof lineColor === "string") {
+    for (const line of Array.from(
+      template.content.querySelectorAll<SVGElement>(
+        "path[marker-end],line[marker-end]",
+      ),
+    ))
+      line.style.setProperty("stroke", lineColor, "important");
+  }
   if (kind === "darkMindmap" && typeof textColor === "string") {
     for (const label of Array.from(
       template.content.querySelectorAll<SVGElement>(
@@ -171,6 +186,7 @@ function correctKnownContrast(
 export function normalizeSvg(
   svg: string,
   sequence?: { theme: Theme; variables: Record<string, unknown> },
+  initial = false,
 ): string {
   const template = document.createElement("template");
   template.innerHTML = svg;
@@ -188,6 +204,17 @@ export function normalizeSvg(
     box[3] <= 0
   )
     throw new Error("图表尺寸无效");
+  if (
+    initial &&
+    root.getAttribute("aria-roledescription")?.startsWith("xychart")
+  ) {
+    // Leave room for the first and last tick labels outside the plot.
+    box[0] -= 10;
+    box[1] -= 10;
+    box[2] += 20;
+    box[3] += 20;
+    root.setAttribute("viewBox", box.join(" "));
+  }
   if (sequence) styleNativeSequence(root, sequence.theme, sequence.variables);
   root.style.removeProperty("max-width");
   root.style.removeProperty("width");
@@ -206,6 +233,10 @@ async function generate(source: string, theme: Theme): Promise<string> {
   if (existing) return existing;
   const m = await loadMermaid();
   m.initialize(mermaidOptions(theme));
+  palettes[theme] = m.mermaidAPI.getConfig().themeVariables as Record<
+    string,
+    unknown
+  >;
   backgrounds[theme] = m.mermaidAPI.getConfig().themeVariables?.background;
   const parsed = await m.parse(source);
   if (parsed.diagramType === "sequence" && !hasSequenceInitConfig(source)) {
@@ -243,6 +274,7 @@ async function generate(source: string, theme: Theme): Promise<string> {
     parsed.diagramType === "sequence"
       ? { theme, variables: m.mermaidAPI.getConfig().themeVariables ?? {} }
       : undefined,
+    true,
   );
   const contrastKind = textContrastKind(source, theme);
   if (contrastKind)
@@ -281,7 +313,10 @@ export async function renderMermaidElements(
       const rendered = element.querySelector("svg");
       const scroller = element.ownerDocument.createElement("div");
       scroller.className = "mmd-scroll";
-      if (rendered) scroller.append(rendered);
+      if (rendered) {
+        prepareDiagram(rendered, source, palettes[theme] ?? {}, SYSTEM_FONT);
+        scroller.append(rendered);
+      }
       element.replaceChildren(scroller);
       element.classList.remove("mmd-error");
     } catch (error) {
@@ -318,17 +353,21 @@ export function fitMermaidElements(root: HTMLElement): void {
       Number(svg?.getAttribute("width")) ||
       Number(svg?.getAttribute("viewBox")?.split(/\s+/)[2]);
     const parent = scroller.parentElement;
-    if (!parent || !(natural > 0)) return;
+    if (!svg || !parent || !(natural > 0)) return;
     const style = parent.ownerDocument.defaultView?.getComputedStyle(parent);
     const padding =
       (Number.parseFloat(style?.paddingLeft ?? "") || 0) +
       (Number.parseFloat(style?.paddingRight ?? "") || 0);
-    return { scroller, natural, width: parent.clientWidth, padding };
+    return { scroller, svg, natural, width: parent.clientWidth, padding };
   });
   for (const entry of widths) {
     if (!entry || entry.width <= 0) continue;
     const { scroller, natural, width, padding } = entry;
-    const { gutter, display } = diagramLayout(natural, width, padding);
+    const { gutter, display } = diagramLayout(
+      fitDiagram(entry.svg, width, natural),
+      width,
+      padding,
+    );
     for (const [key, value] of [
       ["--mmd-svg-width", display],
       ["--mmd-gutter", gutter],

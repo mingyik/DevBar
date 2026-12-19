@@ -68,7 +68,8 @@ it("compact spacing is scoped to diagram types with safe layout controls", () =>
     noteMargin: 6,
     messageMargin: 20,
   });
-  expect(options.gantt).toEqual({ useMaxWidth: false, useWidth: 800 });
+  expect(options.gantt).toMatchObject({ useMaxWidth: false, useWidth: 640 });
+  expect(options.flowchart?.minNodeWidth).toBe(0);
   expect(options.journey).toEqual({ textPlacement: "tspan" });
 });
 it("layout is selected by the supported root layout option", () => {

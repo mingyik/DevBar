@@ -1,3 +1,4 @@
+import { measureWithFallback, escapeXml } from "./svg-text";
 export interface SequenceActor {
   id: string;
   label: string;
@@ -108,33 +109,11 @@ const SUPPORTED_FRAME_ENDS = new Map<number, FrameNode["frameKind"]>([
   [16, "opt"],
   [21, "par"],
 ]);
-let measureContext: CanvasRenderingContext2D | null | undefined;
-
 function textLinesWithBreaks(text: string): string[] {
   return text
     .replace(/<br\s*\/?>/gi, "\n")
     .split("\n")
     .map((line) => line.trim());
-}
-function measureWithFallback(
-  text: string,
-  fontSize: number,
-  fontFamily: string,
-  measureText?: (text: string, fontSize: number) => number,
-): number {
-  if (measureText) return measureText(text, fontSize);
-  if (typeof document !== "undefined") {
-    if (measureContext === undefined)
-      measureContext = document.createElement("canvas").getContext("2d");
-    if (measureContext) {
-      measureContext.font = `${fontSize}px ${fontFamily}`;
-      return measureContext.measureText(text).width;
-    }
-  }
-  let width = 0;
-  for (const char of Array.from(text))
-    width += char.charCodeAt(0) > 0x2e7f ? fontSize : fontSize * 0.58;
-  return width;
 }
 function wrapLines(
   lines: string[],
@@ -680,13 +659,6 @@ export function styleNativeSequence(
   )) {
     text.style.setProperty("fill", colors.noteText, "important");
   }
-}
-function escapeXml(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
 }
 function formatNumber(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
