@@ -1,6 +1,8 @@
 // Narrow signatures for the APIs used here; runtime dependencies remain pinned.
 declare module "markdown-it" {
   interface Token {
+    type: string;
+    map: [number, number] | null;
     content: string;
     info: string;
     level: number;

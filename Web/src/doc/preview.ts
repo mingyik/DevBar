@@ -81,6 +81,73 @@ function topLevelGroups(tokens: Token[]) {
   return groups;
 }
 
+// A single-line top-level paragraph between blank lines cannot change its
+// neighbors when only its inline content changes. Reparse structure otherwise.
+export function createBlockParser(md: MarkdownIt) {
+  function render(group: Token[]) {
+    const env: PreviewEnv = { mermaidSources: [] };
+    const raw = md.renderer.render(group, md.options, env);
+    const sources = env.mermaidSources ?? [];
+    return { raw, sources, mermaidSource: sources[0] };
+  }
+  let previous:
+    | {
+        lines: string[];
+        paragraphs: Map<number, number>;
+        blocks: ReturnType<typeof render>[];
+      }
+    | undefined;
+  function parse(text: string) {
+    const lines = text.split("\n");
+    if (previous && lines.length === previous.lines.length) {
+      const changed: number[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i] === previous.lines[i]) continue;
+        if (
+          !previous.paragraphs.has(i) ||
+          !/^\p{L}/u.test(lines[i]) ||
+          /[<\r\0]/.test(lines[i])
+        )
+          return full(text, lines);
+        changed.push(i);
+      }
+      if (!changed.length) return previous.blocks;
+      const blocks = previous.blocks.slice();
+      for (const line of changed) {
+        const tokens = md.parse(lines[line], {});
+        if (tokens.length !== 3 || tokens[0].type !== "paragraph_open")
+          return full(text, lines);
+        blocks[previous.paragraphs.get(line)!] = render(tokens);
+      }
+      previous = { ...previous, lines, blocks };
+      return blocks;
+    }
+    return full(text, lines);
+  }
+  function full(text: string, lines: string[]) {
+    const env: Record<string, unknown> = {};
+    const groups = topLevelGroups(md.parse(text, env));
+    const blocks = groups.map(render);
+    const paragraphs = new Map<number, number>();
+    if (!env.references && !text.includes("\r")) {
+      groups.forEach(([first], index) => {
+        if (first.type !== "paragraph_open" || !first.map) return;
+        const [start, end] = first.map;
+        if (end === start + 1 && !lines[start - 1] && !lines[end])
+          paragraphs.set(start, index);
+      });
+    }
+    previous = { lines, paragraphs, blocks };
+    return blocks;
+  }
+  return {
+    parse,
+    clear() {
+      previous = undefined;
+    },
+  };
+}
+
 export function createMarkdownPreview(
   doc: Document = document,
 ): MarkdownPreview {
@@ -192,19 +259,13 @@ export function createMarkdownPreview(
   async function renderAsync(text: string, theme: Theme): Promise<string> {
     return highlightPlainBlocks(render(text), theme);
   }
+  const parseBlocks = createBlockParser(md);
   async function renderBlocks(
     text: string,
     theme: Theme,
     isCurrent: () => boolean = () => true,
   ): Promise<PreviewBlock[] | null> {
-    const env: PreviewEnv = {};
-    const tokens = md.parse(text, env);
-    const rawBlocks = topLevelGroups(tokens).map((group) => {
-      const blockEnv: PreviewEnv = { mermaidSources: [] };
-      const raw = md.renderer.render(group, md.options, blockEnv);
-      const sources = blockEnv.mermaidSources ?? [];
-      return { raw, sources, mermaidSource: sources[0] };
-    });
+    const rawBlocks = parseBlocks.parse(text);
     if (!isCurrent()) return null;
     const generation = memoryGeneration;
     const ready: (PreviewBlock | undefined)[] = new Array(rawBlocks.length);
@@ -253,6 +314,7 @@ export function createMarkdownPreview(
     return ready as PreviewBlock[];
   }
   function releaseMemory(): void {
+    parseBlocks.clear();
     memoryGeneration += 1;
     blockCache.clear();
     pendingBlocks.clear();

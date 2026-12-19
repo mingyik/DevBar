@@ -339,3 +339,30 @@ it("drops an older pending block render after newer content commits", async () =
     state.blocks = undefined;
   }
 });
+it("keeps unchanged middle nodes attached across disjoint edits including duplicates", async () => {
+  state.blocks = async (text) =>
+    text.split("\n").map((line) => ({ key: line, html: line }));
+  try {
+    const root = fakeRoot();
+    const draw = (text: string) =>
+      renderDocument(root, text, { mode: "markdown", theme: "dark" });
+    await draw("a\nsame\nfigure\nsame\nz");
+    const original = Array.from(root.childNodes);
+    const remove = vi.spyOn(root, "removeChild");
+    await draw("first\nnew\nsame\nfigure\nsame\nlast");
+    expect(root.childNodes.map((n) => n.textContent)).toEqual([
+      "first",
+      "new",
+      "same",
+      "figure",
+      "same",
+      "last",
+    ]);
+    for (const i of [1, 2, 3]) {
+      expect(root.childNodes[i + 1]).toBe(original[i]);
+      expect(remove).not.toHaveBeenCalledWith(original[i]);
+    }
+  } finally {
+    state.blocks = undefined;
+  }
+});

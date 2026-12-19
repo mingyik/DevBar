@@ -100,8 +100,27 @@ async function renderIncremental(
     oldEnd -= 1;
     newEnd -= 1;
   }
+  // Match in document order so equal paragraphs never share a DOM node.
+  const available = new Map<string, number[]>();
+  for (let i = oldEnd; i >= prefix; i--) {
+    const key = oldBlocks[i].key;
+    const indexes = available.get(key) ?? [];
+    indexes.push(i);
+    available.set(key, indexes);
+  }
+  const retained = new Set<BlockState>();
+  let last = prefix - 1;
   const newMiddle: BlockState[] = [];
   for (let index = prefix; index <= newEnd; index += 1) {
+    const indexes = available.get(blocks[index].key);
+    while (indexes?.length && indexes.at(-1)! <= last) indexes.pop();
+    const match = indexes?.pop();
+    if (match !== undefined) {
+      last = match;
+      retained.add(oldBlocks[match]);
+      newMiddle.push(oldBlocks[match]);
+      continue;
+    }
     const block = await buildBlock(root, blocks[index], options, isCurrent);
     if (!block || !isCurrent()) return;
     newMiddle.push(block);
@@ -110,20 +129,28 @@ async function renderIncremental(
   if (replacingAll) {
     root.replaceChildren(...newMiddle.flatMap((block) => block.nodes));
   } else {
-    const oldMiddle = oldBlocks.slice(prefix, oldEnd + 1);
-    const suffix = oldBlocks.slice(oldEnd + 1);
-    const referenceNode =
-      suffix
-        .flatMap((block) => block.nodes)
-        .find((node) => node.parentNode === root) ?? null;
-    for (const block of oldMiddle)
-      for (const node of block.nodes)
-        if (node.parentNode === root) root.removeChild(node);
-    if (newMiddle.length > 0) {
-      const fragment = root.ownerDocument.createDocumentFragment();
-      for (const block of newMiddle)
-        for (const node of block.nodes) fragment.append(node);
-      root.insertBefore(fragment, referenceNode);
+    for (let i = prefix; i <= oldEnd; i++) {
+      if (!retained.has(oldBlocks[i]))
+        for (const node of oldBlocks[i].nodes) root.removeChild(node);
+    }
+    // Insert runs before their next unchanged neighbor without detaching it.
+    let fragment: DocumentFragment | undefined;
+    for (const block of newMiddle) {
+      if (retained.has(block)) {
+        if (fragment && block.nodes.length) {
+          root.insertBefore(fragment, block.nodes[0]);
+          fragment = undefined;
+        }
+      } else {
+        fragment ??= root.ownerDocument.createDocumentFragment();
+        fragment.append(...block.nodes);
+      }
+    }
+    if (fragment) {
+      let next: Node | null = null;
+      for (let i = oldEnd + 1; i < oldBlocks.length && !next; i++)
+        next = oldBlocks[i].nodes[0] ?? null;
+      root.insertBefore(fragment, next);
     }
   }
   rootStates.set(root, {

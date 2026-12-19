@@ -1,0 +1,42 @@
+import { expect, it, vi } from "vitest";
+import MarkdownIt from "markdown-it";
+import { createBlockParser } from "../src/doc/preview";
+function parser() {
+  const md = new MarkdownIt({
+    html: true,
+    linkify: false,
+    typographer: false,
+    breaks: false,
+  });
+  const spy = vi.spyOn(md, "parse");
+  return { ...createBlockParser(md), spy };
+}
+it("parses only edited isolated paragraphs while preserving code and lists", () => {
+  const p = parser();
+  const a = "首段\n\n- list\n\n~~~js\nhello\n~~~\n\nend";
+  const b = a.replace("首段", "新的 **段落**").replace("end", "changed");
+  p.parse(a);
+  p.spy.mockClear();
+  expect(p.parse(b)).toEqual(parser().parse(b));
+  expect(p.spy.mock.calls.map(([text]) => text)).toEqual([
+    "新的 **段落**",
+    "changed",
+  ]);
+  p.clear();
+  p.parse(b);
+  expect(p.spy.mock.calls.at(-1)?.[0]).toBe(b);
+});
+it.each([
+  ["old\n\nnext", "# heading\n\nnext"],
+  ["old\n\nnext", "- item\n\nnext"],
+  ["a\nb", "a\nchanged"],
+  ["a\n\n[x]: /old", "link [x]\n\n[x]: /old"],
+  ["~~~\na\n~~~", "~~~\nb\n~~~"],
+  ["a\n\ntext", "a\n\nnew\nline"],
+  ["a\n\ntext", "a\n\n<div>html</div>"],
+])("falls back to the full parser for structural changes to %s", (a, b) => {
+  const p = parser();
+  p.parse(a);
+  expect(p.parse(b)).toEqual(parser().parse(b));
+  expect(p.spy.mock.calls.at(-1)?.[0]).toBe(b);
+});
