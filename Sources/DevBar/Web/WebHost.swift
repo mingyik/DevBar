@@ -18,7 +18,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var onMemoryFlush: (() -> Void)?
   var lastPreviewImagePath: String? { previewImage.lastSavedPath }
   var acceptsFiles: (() -> Bool)?
-  var receivedFiles: (([URL]) -> Void)?
+  var receivedFiles: (([URL], NSPoint) -> Void)?
+  var canPickImages: (() -> Bool)?
+  var pickImages: (() -> Void)?
   var saveDocument: ((String, String?) async -> String)?
   var onDocumentMode: ((String, String, String, String?) async -> Void)?
   var onDocumentLink: ((String) async -> Bool)?
@@ -208,17 +210,22 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     }
   }
 
-  func canInsertDocumentImage(documentID: String?) async -> Bool {
-    (try? await webView.callAsyncJavaScript(
-      "return window.__devbar.docCanInsertImage(id)",
-      arguments: ["id": documentID as Any? ?? NSNull()], in: nil, contentWorld: .page
-    )) as? Bool == true
+  func documentImageTarget(documentID: String?, at point: NSPoint?) async -> [String: Int]? {
+    try? await webView.callAsyncJavaScript(
+      "return window.__devbar.docImageTarget(id,x,y)",
+      arguments: [
+        "id": documentID as Any? ?? NSNull(), "x": point?.x as Any? ?? NSNull(),
+        "y": point?.y as Any? ?? NSNull(),
+      ], in: nil, contentWorld: .page
+    ) as? [String: Int]
   }
 
-  func insertDocumentImage(_ path: String, documentID: String?) async -> Bool {
+  func insertDocumentImages(_ paths: [String], documentID: String?, target: [String: Int]) async
+    -> Bool
+  {
     (try? await webView.callAsyncJavaScript(
-      "return window.__devbar.docInsertImage(path, id)",
-      arguments: ["path": path, "id": documentID as Any? ?? NSNull()], in: nil,
+      "return window.__devbar.docInsertImages(paths, id, target)",
+      arguments: ["paths": paths, "id": documentID as Any? ?? NSNull(), "target": target], in: nil,
       contentWorld: .page)) as? Bool == true
   }
 
@@ -338,7 +345,15 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     )
     let view = FileDropWebView(frame: webView.frame, configuration: configuration)
     view.acceptsFiles = { [weak self] in self?.acceptsFiles?() ?? false }
-    view.receivedFiles = { [weak self] urls in self?.receivedFiles?(urls) }
+    view.receivedFiles = { [weak self] urls, point in self?.receivedFiles?(urls, point) }
+    view.canPickImages = { [weak self] in self?.canPickImages?() == true }
+    view.pickImages = { [weak self] in self?.pickImages?() }
+    view.imageDrag = { [weak view] point in
+      view?.callAsyncJavaScript(
+        "window.__devbar.docImageDrag(x,y)",
+        arguments: ["x": point?.x as Any? ?? NSNull(), "y": point?.y as Any? ?? NSNull()], in: nil,
+        in: .page, completionHandler: nil)
+    }
     view.registerForDraggedTypes([.fileURL])
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -459,7 +474,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       }.value
       if let image, panelVisible, documentImageBase?(id) == base, webView.window?.isVisible == true
       {
-        showImageMenu(image, at: point)
+        let actions = DocumentImageMenu()
+        showImageMenu(image, at: point, actions: payload["editable"] == .bool(true) ? actions : nil)
+        return actions.result { bytes in
+          guard documentImageBase?(id) == base else { return nil }
+          return onImageImport?(bytes, id)
+        }
       }
       return "{}"
     case "doc.image":
@@ -524,7 +544,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     }
   }
 
-  private func showImageMenu(_ image: DocumentImage, at point: NSPoint) {
+  private func showImageMenu(_ image: DocumentImage, at point: NSPoint, actions: DocumentImageMenu?)
+  {
     let menu = NSMenu()
     for (title, action) in [
       (Strings.documentCopyImage, #selector(copyDocumentImage(_:))),
@@ -535,6 +556,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       item.target = self
       item.representedObject = image
     }
+    actions?.append(to: menu)
     menu.popUp(positioning: nil, at: point, in: nil)
   }
 

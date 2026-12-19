@@ -44,7 +44,9 @@ import UniformTypeIdentifiers
     panel.model.dropActive = false
     if wasActive { panel.model.page = origin }
   }
-  func receive(_ urls: [URL], document: Bool? = nil, previewMarkdown: Bool = true) {
+  func receive(
+    _ urls: [URL], at point: NSPoint? = nil, document: Bool? = nil, previewMarkdown: Bool = true
+  ) {
     guard MemoryBudget.allows(bytes: 0) else {
       panel.model.dropActive = false
       panel.model.toast = Strings.insufficientMemory
@@ -55,7 +57,7 @@ import UniformTypeIdentifiers
       let first = urls.first,
       UTType(filenameExtension: first.pathExtension)?.conforms(to: .image) == true
     {
-      Task { _ = await panel.importDroppedDocumentImage(first) }
+      Task { await panel.importDocumentImages(urls, at: point) }
       return
     }
     let target: Bool? =

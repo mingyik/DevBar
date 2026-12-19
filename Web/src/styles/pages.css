@@ -648,3 +648,11 @@ body {
 #doc .doc-export-item:focus-visible {
   background: var(--panel-control);
 }
+
+.doc-image-caret {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100;
+  width: 2px;
+  background: var(--text-primary);
+}

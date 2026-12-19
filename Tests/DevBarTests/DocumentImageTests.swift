@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 
@@ -93,4 +94,26 @@ func documentTestPNG() throws -> Data {
     try fm.contentsOfDirectory(atPath: target.appending(path: "assets").path) == ["图 (1).png"])
   #expect(await DocumentImage.load(encoded, relativeTo: copy) != nil)
   #expect(try String(contentsOf: file, encoding: .utf8) == text)
+}
+
+@Test func importedImagesReuseOnlyMatchingBytes() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let bytes = try documentTestPNG()
+  let path = try DocumentAssets.write(bytes, in: root)
+  #expect(try DocumentAssets.write(bytes, in: root) == path)
+  let first = root.appending(path: path)
+  try Data([1]).write(to: first)
+  #expect(try DocumentAssets.write(bytes, in: root) != path)
+  #expect(try Data(contentsOf: first) == Data([1]))
+}
+
+@MainActor @Test func documentImageMenuReturnsSelectedWidth() throws {
+  let menu = NSMenu()
+  let actions = DocumentImageMenu()
+  actions.append(to: menu)
+  let widths = try #require(menu.items.first(where: { $0.submenu != nil })?.submenu)
+  let index = try #require(widths.items.firstIndex(where: { $0.tag == 50 }))
+  widths.performActionForItem(at: index)
+  #expect(actions.result { _ in nil } == #"{"action":"width","percent":50}"#)
 }

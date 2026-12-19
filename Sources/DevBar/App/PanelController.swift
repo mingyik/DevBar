@@ -152,6 +152,14 @@ final class PanelController {
       guard let self, documents.documentID == id else { return nil }
       return documents.imageBase
     }
+    webHost.canPickImages = { [weak self] in
+      guard let self else { return false }
+      return self.model.page == .doc && self.model.documentDisplay != "preview"
+    }
+    webHost.pickImages = { [weak self] in
+      guard let self, let urls = DocumentImageMenu.choose(multiple: true) else { return }
+      Task { await self.importDocumentImages(urls) }
+    }
     webHost.onImageImport = { [weak self] bytes, id in
       guard let self, model.page == .doc, documents.documentID == id else { return nil }
       return try? documents.importImage(bytes)
@@ -1039,29 +1047,30 @@ final class PanelController {
     }
   }
 
-  func importDroppedDocumentImage(_ url: URL) async -> Bool {
-    guard model.page == .doc,
-      UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
-    else { return false }
+  func importDocumentImages(_ urls: [URL], at point: NSPoint? = nil) async {
+    guard model.page == .doc else { return }
     let id = documents.documentID
     let base = documents.imageBase
-    guard await webHost.canInsertDocumentImage(documentID: id),
-      model.page == .doc, documents.imageBase == base
+    guard let target = await webHost.documentImageTarget(documentID: id, at: point),
+      model.page == .doc, documents.documentID == id, documents.imageBase == base
     else {
       model.toast = Strings.documentImageNeedsEditor
-      return true
+      return
     }
-    guard let bytes = try? DocumentAssets.read(url),
-      let path = try? documents.importImage(bytes)
-    else {
-      model.toast = Strings.fileDropError(.unsupportedType)
-      return true
+    var paths: [String] = []
+    for url in urls {
+      let bytes = await Task.detached(priority: .userInitiated) { try? DocumentAssets.read(url) }
+        .value
+      guard model.page == .doc, documents.documentID == id, documents.imageBase == base else {
+        return
+      }
+      if let bytes, let path = try? documents.importImage(bytes) { paths.append(path) }
     }
-    if !(await webHost.insertDocumentImage(path, documentID: id)) {
-      try? FileManager.default.removeItem(
-        at: base.deletingLastPathComponent().appending(path: path))
+    if paths.count != urls.count { model.toast = Strings.documentImageInvalid }
+    guard !paths.isEmpty else { return }
+    if !(await webHost.insertDocumentImages(paths, documentID: id, target: target)) {
+      model.toast = Strings.documentImageNeedsEditor
     }
-    return true
   }
 
   private func saveDocumentFiles(_ text: String) async -> DocumentSaveOutcome {

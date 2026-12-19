@@ -1,3 +1,10 @@
+import {
+  imageReferences,
+  imageWidthChange,
+  imageInsertion,
+  imageDropPosition,
+  showImageCaret,
+} from "./image-edit";
 import { bindLocalImages } from "./local-image";
 import { isolateHistory } from "@codemirror/commands";
 import {
@@ -107,13 +114,13 @@ export class DocPage {
     shell.view.dom.addEventListener(
       "paste",
       (event) => {
-        const file = Array.from(event.clipboardData?.files ?? []).find((item) =>
-          item.type.startsWith("image/"),
+        const files = Array.from(event.clipboardData?.files ?? []).filter(
+          (item) => item.type.startsWith("image/"),
         );
-        if (!file || this.mode !== "markdown" || !this.previewAllowed) return;
+        if (!files.length || !this.canInsertImage(this.documentID)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        void this.pasteImage(file);
+        void this.pasteImages(files);
       },
       true,
     );
@@ -195,8 +202,8 @@ export class DocPage {
         }
       }).observe(shell.preview);
     }
-    this.closeImage = bindLocalImages(shell.preview, (address) => {
-      void post("doc.imageMenu", { address, documentId: this.documentID });
+    this.closeImage = bindLocalImages(shell.preview, (...args) => {
+      void this.imageMenu(...args);
     });
     bindPreviewLinks(
       shell.preview,
@@ -505,29 +512,150 @@ export class DocPage {
   showSaveFailure() {
     this.showMessage(strings.saveFailedDocument);
   }
-  private async pasteImage(file: File) {
-    if (file.size > 8 * 1024 * 1024) {
+  private async imageMenu(
+    address: string,
+    index: number,
+    count: number,
+    naturalWidth: number,
+  ) {
+    const view = this.shell.view;
+    const doc = view.state.doc;
+    const id = this.documentID;
+    const revision = this.importRevision;
+    const text = doc.toString();
+    const matches = imageReferences(text).filter((ref) => {
+      try {
+        return decodeURI(ref.path) === decodeURI(address);
+      } catch {
+        return ref.path === address;
+      }
+    });
+    const ref =
+      matches.length === count &&
+      this.renderKey === this.currentRenderKey() &&
+      (await this.pending)
+        ? matches[index]
+        : undefined;
+    const current = () =>
+      !this.released &&
+      revision === this.importRevision &&
+      id === this.documentID &&
+      view.state.doc === doc &&
+      !this.saveInProgress;
+    if (!current()) return;
+    const result = await post("doc.imageMenu", {
+      address,
+      documentId: id,
+      editable: !!ref,
+    });
+    if (!current() || !ref || typeof result.action !== "string") return;
+    this.closeImage();
+    if (result.action === "locate") {
+      if (this.display === "preview") this.setDisplayMode("split");
+      view.dispatch({
+        selection: { anchor: ref.start, head: ref.end },
+        scrollIntoView: true,
+        userEvent: "select",
+      });
+      view.focus();
+      return;
+    }
+    if (result.action === "error") {
       this.showMessage(strings.imageImportFailed);
       return;
     }
+    let changes;
+    if (result.action === "replace" && typeof result.path === "string") {
+      changes = { from: ref.from, to: ref.to, insert: result.path };
+    } else if (result.action === "width") {
+      const width =
+        typeof result.percent === "number"
+          ? Math.max(1, Math.round((naturalWidth * result.percent) / 100))
+          : result.width;
+      if (
+        typeof width !== "number" ||
+        !Number.isInteger(width) ||
+        width < 0 ||
+        width > 99999
+      )
+        return;
+      changes = imageWidthChange(text, ref, width);
+    } else return;
+    view.dispatch({
+      changes,
+      userEvent: "input",
+      annotations: isolateHistory.of("full"),
+    });
+  }
+  private async pasteImages(files: File[]) {
     const id = this.documentID;
-    try {
-      const data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-      if (!this.canInsertImage(id)) return;
-      const reply = await post("doc.importImage", { data, documentId: id });
-      if (typeof reply.path !== "string") throw new Error();
-      this.insertImage(reply.path, id);
-    } catch {
-      this.showMessage(strings.imageImportFailed);
+    const view = this.shell.view;
+    const { doc, selection } = view.state;
+    const revision = this.importRevision;
+    const valid = () =>
+      this.canInsertImage(id) &&
+      this.importRevision === revision &&
+      view.state.doc === doc;
+    const paths: string[] = [];
+    for (const file of files) {
+      if (!valid()) return;
+      if (file.size > 8 * 1024 * 1024) continue;
+      try {
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        if (!valid()) return;
+        const reply = await post("doc.importImage", { data, documentId: id });
+        if (typeof reply.path === "string") paths.push(reply.path);
+      } catch {
+        continue;
+      }
     }
+    if (!valid()) return;
+    if (paths.length)
+      this.insertImages(paths, id, selection.main.from, selection.main.to);
+    if (paths.length !== files.length)
+      this.showMessage(strings.imageImportFailed);
+  }
+  imageDrag(x: number | null, y: number | null) {
+    const view = this.shell.view;
+    showImageCaret(
+      view,
+      x === null || y === null || !this.canInsertImage(this.documentID)
+        ? null
+        : imageDropPosition(view, x, y),
+    );
+  }
+  imageTarget(id: string | null, x: number | null, y: number | null) {
+    if (!this.canInsertImage(id)) return null;
+    const view = this.shell.view;
+    const pos = x === null || y === null ? null : imageDropPosition(view, x, y);
+    const range = view.state.selection.main;
+    return {
+      revision: this.shell.revision,
+      document: this.importRevision,
+      from: pos ?? range.from,
+      to: pos ?? range.to,
+    };
+  }
+  dropImages(
+    paths: string[],
+    id: string | null,
+    target: NonNullable<ReturnType<DocPage["imageTarget"]>>,
+  ) {
+    if (
+      target.revision !== this.shell.revision ||
+      target.document !== this.importRevision
+    )
+      return false;
+    return this.insertImages(paths, id, target.from, target.to);
   }
   canInsertImage(id: string | null) {
     return (
+      !this.released &&
       this.documentID === id &&
       this.mode === "markdown" &&
       this.previewAllowed &&
@@ -535,13 +663,21 @@ export class DocPage {
       this.display !== "preview"
     );
   }
-  insertImage(path: string, id: string | null) {
-    if (!this.canInsertImage(id)) return false;
+  private insertImages(
+    paths: string[],
+    id: string | null,
+    from: number,
+    to: number,
+  ) {
+    if (!paths.length || !this.canInsertImage(id)) return false;
     const view = this.shell.view;
-    view.dispatch(view.state.replaceSelection(`![](${path})`), {
+    view.dispatch({
+      ...imageInsertion(view.state.doc, from, to, paths),
+      scrollIntoView: true,
       userEvent: "input.paste",
       annotations: isolateHistory.of("full"),
     });
+    view.focus();
     return true;
   }
   rename(name: string, id: string | null) {
@@ -551,23 +687,11 @@ export class DocPage {
     this.updateControls();
   }
   assetReferences(text: string) {
-    const references: { path: string; from: number; to: number }[] = [];
-    markdown()
-      .language.parser.parse(text)
-      .iterate({
-        enter(node) {
-          if (node.name !== "Image") return;
-          const url = node.node.getChild("URL");
-          if (!url) return;
-          const bracketed = text[url.from] === "<" && text[url.to - 1] === ">";
-          const from = bracketed ? url.from + 1 : url.from;
-          const to = bracketed ? url.to - 1 : url.to;
-          const path = text.slice(from, to);
-          if (path && !/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(path))
-            references.push({ path, from, to });
-        },
-      });
-    return references;
+    return imageReferences(text).map(({ path, from, to }) => ({
+      path,
+      from,
+      to,
+    }));
   }
   async save(needsLocation = false) {
     const snapshot = this.text();
@@ -712,6 +836,7 @@ export class DocPage {
   }
 
   async releaseMemory(): Promise<void> {
+    document.querySelector(".doc-image-caret")?.remove();
     this.closeImage?.();
     if (this.exportMenu.matches(":popover-open")) this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);

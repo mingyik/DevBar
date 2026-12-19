@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -26,8 +27,18 @@ enum DocumentAssets {
       let mime = type.preferredMIMEType,
       ["image/png", "image/jpeg", "image/gif", "image/webp", "image/heic"].contains(mime)
     else { throw CocoaError(.fileReadCorruptFile) }
-    let name = "img-" + UUID().uuidString.lowercased() + "." + suffix
     let assets = try assetFolder(in: folder)
+    let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    var name = "img-" + digest + "." + suffix
+    let existing = assets.appending(path: name)
+    if FileManager.default.fileExists(atPath: existing.path) {
+      if (try? existing.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+        (try? read(existing)) == bytes
+      {
+        return "assets/" + name
+      }
+      name = "img-" + UUID().uuidString.lowercased() + "." + suffix
+    }
     try bytes.write(to: assets.appending(path: name), options: .withoutOverwriting)
     return "assets/" + name
   }

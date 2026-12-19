@@ -477,7 +477,12 @@ private let blackPNG =
     if controller.model.documentDisplay == "split" { break }
     try await Task.sleep(for: .milliseconds(25))
   }
-  receiver.receive([source])
+  let second = directory.appending(path: "second.png")
+  try documentTestPNG().write(to: second)
+  let web = controller.webHost
+  let oldTarget = try #require(
+    await web.documentImageTarget(documentID: controller.documents.documentID, at: nil))
+  receiver.receive([source, second])
   var image: String?
   for _ in 0..<200 {
     image =
@@ -493,6 +498,9 @@ private let blackPNG =
     try await Task.sleep(for: .milliseconds(25))
   }
   let markup = try #require(image)
+  let stale = await web.insertDocumentImages(
+    ["assets/stale.png"], documentID: controller.documents.documentID, target: oldTarget)
+  #expect(!stale)
   let checkmarkRule =
     (try? await controller.webHost.webView.evaluateJavaScript(
       """
@@ -529,6 +537,7 @@ private let blackPNG =
     const data = new DataTransfer();
     const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
     data.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
+    data.items.add(new File([bytes], "duplicate.png", { type: "image/png" }));
     document.querySelector('#doc .cm-content').dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })
     );
@@ -536,13 +545,13 @@ private let blackPNG =
     """, arguments: ["encoded": png.base64EncodedString()], in: nil, contentWorld: .page)
   let assets = directory.appending(path: "assets")
   for _ in 0..<200 {
-    if (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 3
+    if (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 5
     {
       break
     }
     try await Task.sleep(for: .milliseconds(25))
   }
   #expect(
-    (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 3)
+    (await controller.webHost.documentText())?.components(separatedBy: "![](assets/").count == 5)
   #expect(try FileManager.default.contentsOfDirectory(atPath: assets.path).count == 2)
 }

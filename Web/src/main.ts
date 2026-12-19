@@ -193,11 +193,14 @@ const bridge = {
   docAssets(text: string) {
     return doc.assetReferences(text);
   },
-  docCanInsertImage(id: string | null) {
-    return doc.canInsertImage(id);
+  docImageTarget(id: string | null, x: number | null, y: number | null) {
+    return doc.imageTarget(id, x, y);
   },
-  docInsertImage(path: string, id: string | null) {
-    return doc.insertImage(path, id);
+  docImageDrag(x: number | null, y: number | null) {
+    doc.imageDrag(x, y);
+  },
+  docInsertImages(...args: Parameters<typeof doc.dropImages>) {
+    return doc.dropImages(...args);
   },
   docState() {
     return doc.state();

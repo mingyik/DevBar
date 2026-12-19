@@ -15,15 +15,30 @@ export function localImage(placeholder: HTMLElement, source: string) {
 
 export function bindLocalImages(
   root: HTMLElement,
-  menu: (address: string) => void,
+  menu: (
+    address: string,
+    index: number,
+    count: number,
+    naturalWidth: number,
+  ) => void,
 ) {
+  let original: HTMLImageElement | undefined;
   let viewer: HTMLDialogElement | undefined;
   function context(event: MouseEvent) {
     if (!(event.target instanceof HTMLImageElement)) return;
     const address = addresses.get(event.target);
     if (!address) return;
     event.preventDefault();
-    menu(address);
+    const matches = Array.from(root.querySelectorAll("img")).filter(
+      (img) => addresses.get(img) === address,
+    );
+    const target = viewer ? original : event.target;
+    menu(
+      address,
+      target ? matches.indexOf(target) : -1,
+      matches.length,
+      event.target.naturalWidth,
+    );
   }
   root.addEventListener("contextmenu", context);
   root.addEventListener("click", (event) => {
@@ -52,9 +67,13 @@ export function bindLocalImages(
     dialog.addEventListener("contextmenu", context);
     dialog.onclose = () => {
       dialog.remove();
-      if (viewer === dialog) viewer = undefined;
+      if (viewer === dialog) {
+        viewer = undefined;
+        original = undefined;
+      }
     };
     document.body.append(dialog);
+    original = target;
     viewer = dialog;
     dialog.showModal();
   });

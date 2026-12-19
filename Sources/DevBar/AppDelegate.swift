@@ -55,7 +55,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     panel.webHost.acceptsFiles = { [weak self] in
       self?.panel.model.page == .json || self?.panel.model.page == .doc
     }
-    panel.webHost.receivedFiles = { [weak fileDrop] urls in fileDrop?.receive(urls) }
+    panel.webHost.receivedFiles = { [weak fileDrop] urls, point in
+      fileDrop?.receive(urls, at: point)
+    }
     statusItem.installFileDrop(fileDrop)
     ShortcutActions.register(panel: panel, status: statusItem)
     terminalYield.start()

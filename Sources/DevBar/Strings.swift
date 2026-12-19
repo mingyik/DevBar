@@ -1,6 +1,15 @@
 import DevBarCore
 
 enum Strings {
+  static let documentInsertImages = "插入本地图片…"
+  static let documentImageInvalid = "部分图片无法导入，请检查格式及大小（单张最多 8 MB）"
+  static let documentImageWidth = "图片宽度"
+  static let documentImageOriginal = "原始宽度"
+  static let documentImageCustom = "自定义宽度…"
+  static let documentImagePixels = "输入图片宽度（1–99999 像素）"
+  static let documentImageApply = "应用"
+  static let documentImageReplace = "替换图片…"
+  static let documentImageLocate = "定位到源码"
   static let documentCopyImage = "复制图片"
   static let documentCopyPath = "复制路径"
   static let filePreviewPermissionTitle = "设置文件预览权限"
