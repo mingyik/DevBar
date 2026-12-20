@@ -437,6 +437,61 @@ func clipboardReadsAndClassifiesEachOriginalImageType(type: String) {
   #expect(controller.items[0].kind == .files)
 }
 
+@MainActor @Test func multipleCopiedImageFilesGenerateThumbnailAndUseImageStackCard() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+
+  let pngData = try #require(
+    Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+    ))
+  let urls = ["one.png", "two.png", "three.png"].map { root.appending(path: $0) }
+  for url in urls { try pngData.write(to: url) }
+
+  let payloads = urls.map {
+    ClipboardPayload(
+      type: NSPasteboard.PasteboardType.fileURL.rawValue, data: Data($0.absoluteString.utf8))
+  }
+  let capture = try #require(ClipboardCapture(payloads: payloads))
+  #expect(capture.kind == .files)
+  #expect(capture.thumbnail != nil)
+
+  let defaults = UserDefaults(suiteName: "devbar-multi-image-test-\(UUID())")!
+  let controller = ClipboardController(
+    theme: ThemeManager(defaults: defaults), directory: root.appending(path: "store"),
+    startMonitoring: false, defaults: defaults)
+  await controller.record(capture, source: nil)
+  let item = try #require(controller.items.first)
+  let thumb = try #require(controller.thumbnails[item.id])
+  let content = ClipCardContent.make(item: item, payloads: payloads, thumbnail: thumb)
+  #expect(content.isImageThumbnail)
+  #expect(content.icon != nil)
+  #expect(content.stack == 3)
+  #expect(content.title == "3 张图片")
+}
+
+@Test func clipboardDragDeleteOnlyTriggersInsideMenuBarWithoutAcceptedDrop() {
+  let menuFrames = [NSRect(x: 0, y: 1050, width: 1728, height: 30)]
+  let justBelowMenuBar = NSPoint(x: 400, y: 1045)
+  let insideMenuBar = NSPoint(x: 400, y: 1065)
+
+  #expect(!ClipboardDragDeletePolicy.isDeleteTarget(at: justBelowMenuBar, menuFrames: menuFrames))
+  #expect(ClipboardDragDeletePolicy.isDeleteTarget(at: insideMenuBar, menuFrames: menuFrames))
+  #expect(
+    !ClipboardDragDeletePolicy.shouldDelete(
+      deletionPerformed: false, operation: .copy, screenPoint: insideMenuBar,
+      menuFrames: menuFrames))
+  #expect(
+    ClipboardDragDeletePolicy.shouldDelete(
+      deletionPerformed: false, operation: [], screenPoint: insideMenuBar, menuFrames: menuFrames))
+  #expect(
+    ClipboardDragDeletePolicy.shouldDelete(
+      deletionPerformed: true, operation: .copy, screenPoint: justBelowMenuBar,
+      menuFrames: menuFrames))
+}
+
 @MainActor @Test func clipboardClearRemovesAllItemsAndResetsState() async throws {
   _ = NSApplication.shared
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

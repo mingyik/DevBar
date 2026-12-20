@@ -8,6 +8,7 @@ struct ClipCardContent {
   var title = ""
   var subtitle = ""
   var icon: NSImage?
+  var isImageThumbnail = false
   var stack = 0
   var swatch: NSColor?
   var tag = ""
@@ -34,6 +35,7 @@ struct ClipCardContent {
       }
     case .image:
       content.icon = thumbnail
+      content.isImageThumbnail = thumbnail != nil
       content.title = item.preview
       let bytes = payloads.map(\.data.count).max() ?? 0
       content.subtitle = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
@@ -50,7 +52,12 @@ struct ClipCardContent {
         },
         text: "")
       content.stack = urls.count
-      content.icon = urls.first.map(icon(for:))
+      if let thumbnail {
+        content.icon = thumbnail
+        content.isImageThumbnail = true
+      } else {
+        content.icon = urls.first.map(icon(for:))
+      }
       if urls.count == 1, let url = urls.first {
         content.title = names[0]
         let directory = url.deletingLastPathComponent()

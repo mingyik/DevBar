@@ -75,7 +75,9 @@ struct SystemPasteboardReader: PasteboardReading {
     let files = items.compactMap { item -> ClipboardPayload? in
       guard item.types.contains(.fileURL), let data = item.data(forType: .fileURL), !data.isEmpty
       else { return nil }
-      return ClipboardPayload(type: NSPasteboard.PasteboardType.fileURL.rawValue, data: data)
+      return ClipboardPayload(
+        type: NSPasteboard.PasteboardType.fileURL.rawValue,
+        data: ClipboardCapture.normalizedFileURLData(data))
     }
     if !files.isEmpty { return files }
     let imageTypes = Self.imageTypes
@@ -105,8 +107,15 @@ struct ClipboardCapture: Sendable {
   init?(payloads: [ClipboardPayload]) {
     guard !payloads.isEmpty else { return nil }
     if payloads.contains(where: { $0.type == NSPasteboard.PasteboardType.fileURL.rawValue }) {
-      let urls = payloads.filter { $0.type == NSPasteboard.PasteboardType.fileURL.rawValue }
-        .compactMap { String(data: $0.data, encoding: .utf8) }.compactMap(URL.init(string:))
+      let normalizedPayloads = payloads.map { payload in
+        payload.type == NSPasteboard.PasteboardType.fileURL.rawValue
+          ? ClipboardPayload(type: payload.type, data: Self.normalizedFileURLData(payload.data))
+          : payload
+      }
+      let urls = normalizedPayloads.filter {
+        $0.type == NSPasteboard.PasteboardType.fileURL.rawValue
+      }
+      .compactMap { String(data: $0.data, encoding: .utf8) }.compactMap(URL.init(string:))
       if urls.count == 1, let url = urls.first, url.isFileURL, !url.hasDirectoryPath,
         let fileType = UTType(filenameExtension: url.pathExtension), fileType.conforms(to: .image),
         let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize),
@@ -122,13 +131,14 @@ struct ClipboardCapture: Sendable {
         kind = .image
         preview = width > 0 && height > 0 ? "\(width) × \(height)" : url.lastPathComponent
         thumbnail = thumb
-        self.payloads = [ClipboardPayload(type: fileType.identifier, data: imageData)] + payloads
+        self.payloads =
+          [ClipboardPayload(type: fileType.identifier, data: imageData)] + normalizedPayloads
         return
       }
       kind = .files
       preview = urls.map(\.lastPathComponent).joined(separator: ", ")
-      thumbnail = nil
-      self.payloads = payloads
+      thumbnail = Self.imageFileThumbnail(for: urls)
+      self.payloads = normalizedPayloads
     } else if let image = payloads.first(where: {
       SystemPasteboardReader.imageTypes.map(\.rawValue).contains($0.type)
     }) {
@@ -168,6 +178,28 @@ struct ClipboardCapture: Sendable {
         ClipboardPayload(
           type: NSPasteboard.PasteboardType.fileURL.rawValue, data: Data(file.absoluteString.utf8))
       ]
+  }
+
+  static func normalizedFileURLData(_ data: Data) -> Data {
+    guard let raw = String(data: data, encoding: .utf8),
+      let url = URL(string: raw), url.isFileURL
+    else { return data }
+    let resolved = (url as NSURL).filePathURL ?? url
+    return Data(resolved.absoluteString.utf8)
+  }
+
+  static func imageFileThumbnail(for urls: [URL]) -> Data? {
+    for url in urls {
+      guard url.isFileURL, !url.hasDirectoryPath,
+        let fileType = UTType(filenameExtension: url.pathExtension),
+        fileType.conforms(to: .image),
+        FileManager.default.isReadableFile(atPath: url.path),
+        let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let thumb = thumbnail(source)
+      else { continue }
+      return thumb
+    }
+    return nil
   }
 
   private static func thumbnail(_ source: CGImageSource) -> Data? {

@@ -111,12 +111,12 @@ import SwiftUI
       subtitle: content.floatingSubtitle ?? content.subtitle,
       thumbnail: content.icon, swatch: content.swatch, fileCount: content.stack,
       boundary: boundary, multilineContent: content.multiline,
-      tag: content.tag, target: target)
+      tag: content.tag, target: target, isImageThumbnail: content.isImageThumbnail)
   }
   func show(
     index: Int, count: Int, title: String, subtitle: String, thumbnail: NSImage?, swatch: NSColor?,
     fileCount: Int, boundary: Bool, multilineContent: Bool = false,
-    tag: String? = nil, target: pid_t? = nil
+    tag: String? = nil, target: pid_t? = nil, isImageThumbnail: Bool = false
   ) {
     let started = ContinuousClock.now
     dismissal?.cancel()
@@ -130,7 +130,7 @@ import SwiftUI
     }
     renderContent(
       title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail, swatch: swatch,
-      multilineContent: multilineContent, tag: tag)
+      multilineContent: multilineContent, tag: tag, isImageThumbnail: isImageThumbnail)
     if first && !temporaryKeys.register() {
       dismiss()
       return
@@ -309,7 +309,8 @@ import SwiftUI
 
   private func renderContent(
     title: String, subtitle: String, fileCount: Int = 0, thumbnail: NSImage? = nil,
-    swatch: NSColor? = nil, multilineContent: Bool = false, tag: String? = nil
+    swatch: NSColor? = nil, multilineContent: Bool = false, tag: String? = nil,
+    isImageThumbnail: Bool = false
   ) {
     let scheme = theme.effective
     let increaseContrast = theme.increaseContrast
@@ -321,7 +322,8 @@ import SwiftUI
     }
     contentImageView.image = DragCardImage.floatingContent(
       title: title, subtitle: subtitle, fileCount: fileCount, thumbnail: thumbnail, swatch: swatch,
-      scheme: scheme, multilineContent: multilineContent, tag: tag)
+      scheme: scheme, multilineContent: multilineContent, tag: tag,
+      isImageThumbnail: isImageThumbnail)
   }
 
   private static func centeredFrame(center: NSPoint, size: NSSize, visible: NSRect) -> NSRect {

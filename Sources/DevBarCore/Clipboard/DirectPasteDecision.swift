@@ -50,8 +50,9 @@ public enum DirectPasteDecision {
     if input.selectedItemIsImage && input.targetIsTerminal { return .imageFilePath }
     guard input.selectedItemIsFile else { return .original }
     if input.targetIsFinder { return .original }
-    guard let role = input.focusedRole, pasteableTextRoles.contains(role) else { return .none }
-    return .filePaths
+    if input.targetIsTerminal { return .filePaths }
+    if let role = input.focusedRole, pasteableTextRoles.contains(role) { return .filePaths }
+    return .original
   }
 }
 

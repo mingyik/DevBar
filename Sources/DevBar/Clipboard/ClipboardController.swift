@@ -145,6 +145,7 @@ final class ClipboardController {
     var reused: [UUID: [ClipboardPayload]] = [:]
     var payloads: [UUID: [ClipboardPayload]] = [:]
     var images: [UUID: NSImage] = [:]
+    var missingFileThumbPayloads: [UUID: [ClipboardPayload]] = [:]
     for item in updated where retainVisualCaches {
       guard generation == reloadGeneration else { return }
       if let cached = originals[item.id] {
@@ -154,14 +155,20 @@ final class ClipboardController {
       }
       payloads[item.id] = try? await store.payloads(for: item.id)
       if payloads[item.id] == nil { message = Strings.historyReadFailed }
-      if item.kind == .image, let data = try? await store.thumbnail(for: item.id) {
-        images[item.id] = NSImage(data: data)
+      if item.kind == .image || item.kind == .files {
+        if let data = try? await store.thumbnail(for: item.id) {
+          images[item.id] = NSImage(data: data)
+        } else if item.kind == .files, let entries = payloads[item.id] {
+          missingFileThumbPayloads[item.id] = entries
+        }
       }
     }
     guard generation == reloadGeneration else { return }
     let previewPayloads = payloads
+    let fileThumbPayloads = missingFileThumbPayloads
     let plainTextType = NSPasteboard.PasteboardType.string.rawValue
-    let texts = await Task.detached(priority: .utility) {
+    let fileURLType = NSPasteboard.PasteboardType.fileURL.rawValue
+    let (texts, fallbackThumbData) = await Task.detached(priority: .utility) {
       var result: [UUID: String] = [:]
       for (id, entries) in previewPayloads {
         if let payload = entries.first(where: { $0.type == plainTextType }),
@@ -171,8 +178,20 @@ final class ClipboardController {
           result[id] = text
         }
       }
-      return result
+      var generatedThumbs: [UUID: Data] = [:]
+      for (id, entries) in fileThumbPayloads {
+        let urls = entries.filter { $0.type == fileURLType }
+          .compactMap { String(data: $0.data, encoding: .utf8) }
+          .compactMap(URL.init(string:))
+        if let thumb = ClipboardCapture.imageFileThumbnail(for: urls) {
+          generatedThumbs[id] = thumb
+        }
+      }
+      return (result, generatedThumbs)
     }.value
+    for (id, data) in fallbackThumbData {
+      if images[id] == nil { images[id] = NSImage(data: data) }
+    }
     if let onReloadSuspended {
       await onReloadSuspended()
     }
@@ -295,7 +314,7 @@ final class ClipboardController {
     if !files.isEmpty && !hasImage {
       return files.map { payload in
         let item = NSPasteboardItem()
-        item.setData(payload.data, forType: .fileURL)
+        item.setData(ClipboardCapture.normalizedFileURLData(payload.data), forType: .fileURL)
         return item
       }
     }

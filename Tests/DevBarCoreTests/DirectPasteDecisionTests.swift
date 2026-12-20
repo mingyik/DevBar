@@ -61,9 +61,13 @@ import Testing
   #expect(DirectPasteDecision.action(for: input(isFile: true, targetIsFinder: true)) == .original)
 }
 
-@Test func filesDoNotPasteIntoOtherControls() {
-  #expect(DirectPasteDecision.action(for: input(isFile: true, focusRole: "AXButton")) == .none)
-  #expect(DirectPasteDecision.action(for: input(isFile: true, focusRole: nil)) == .none)
+@Test func filesPasteOriginalIntoNonTextControlsAndPathsIntoTerminal() {
+  #expect(DirectPasteDecision.action(for: input(isFile: true, focusRole: "AXButton")) == .original)
+  #expect(DirectPasteDecision.action(for: input(isFile: true, focusRole: "AXWebArea")) == .original)
+  #expect(DirectPasteDecision.action(for: input(isFile: true, focusRole: nil)) == .original)
+  #expect(
+    DirectPasteDecision.action(for: input(isFile: true, focusRole: nil, targetIsTerminal: true))
+      == .filePaths)
 }
 
 @Test func textAndImageEntriesPasteOriginalRepresentation() {

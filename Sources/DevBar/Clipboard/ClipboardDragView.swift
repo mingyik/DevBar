@@ -3,6 +3,20 @@ import CoreText
 import DevBarCore
 import SwiftUI
 
+enum ClipboardDragDeletePolicy {
+  static func isDeleteTarget(at screenPoint: NSPoint, menuFrames: [NSRect]) -> Bool {
+    menuFrames.contains { $0.contains(screenPoint) }
+  }
+
+  static func shouldDelete(
+    deletionPerformed: Bool, operation: NSDragOperation, screenPoint: NSPoint,
+    menuFrames: [NSRect]
+  ) -> Bool {
+    deletionPerformed
+      || (operation.isEmpty && isDeleteTarget(at: screenPoint, menuFrames: menuFrames))
+  }
+}
+
 enum ClipboardRowHoverZone {
   /// Only the leading half of a clipboard cell triggers hover preview; the trailing half stays quiet for dragging.
   static func allowsPreview(localX: CGFloat, width: CGFloat) -> Bool {
@@ -53,8 +67,6 @@ struct ClipboardDragView: NSViewRepresentable {
     private var menuFrames: [NSRect] = []
     private var deleteHover = false
     private var deletionPerformed = false
-    private var dragImageSize = NSSize.zero
-    private var dragHotspot = NSPoint.zero
     // Keep the provider alive after drag end while Finder receives its promised file.
     private var promisedFile: ClipboardDragFile?
 
@@ -121,8 +133,6 @@ struct ClipboardDragView: NSViewRepresentable {
       dragging = true
       onDragging?(true)
       let card = DragCardImage.make(cardContent, scheme: scheme)
-      dragImageSize = card.image.size
-      dragHotspot = card.hotspot
       deleteHover = false
       deletionPerformed = false
       let local = convert(event.locationInWindow, from: nil)
@@ -152,9 +162,7 @@ struct ClipboardDragView: NSViewRepresentable {
           width: screen.frame.width, height: thickness)
       }
       deleteZones = menuFrames.map { menuFrame in
-        let frame = NSRect(
-          x: menuFrame.minX, y: menuFrame.minY - DragCard.height,
-          width: menuFrame.width, height: menuFrame.height + DragCard.height)
+        let frame = menuFrame
         let panel = NSPanel(
           contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
           backing: .buffered, defer: false)
@@ -198,7 +206,9 @@ struct ClipboardDragView: NSViewRepresentable {
     func draggingSession(
       _ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation
     ) {
-      let shouldDelete = deletionPerformed || isDeleteTarget(at: screenPoint)
+      let shouldDelete = ClipboardDragDeletePolicy.shouldDelete(
+        deletionPerformed: deletionPerformed, operation: operation, screenPoint: screenPoint,
+        menuFrames: menuFrames)
       for panel in deleteZones { panel.orderOut(nil) }
       deleteZones.removeAll()
       menuFrames.removeAll()
@@ -256,14 +266,7 @@ struct ClipboardDragView: NSViewRepresentable {
     }
 
     private func isDeleteTarget(at screenPoint: NSPoint) -> Bool {
-      guard !menuFrames.isEmpty, dragImageSize.width > 0, dragImageSize.height > 0 else {
-        return false
-      }
-      let imageFrame = NSRect(
-        x: screenPoint.x - dragHotspot.x, y: screenPoint.y - dragHotspot.y,
-        width: dragImageSize.width, height: dragImageSize.height)
-      let cardBounds = imageFrame.insetBy(dx: 10, dy: 10)
-      return menuFrames.contains { $0.intersects(cardBounds) }
+      ClipboardDragDeletePolicy.isDeleteTarget(at: screenPoint, menuFrames: menuFrames)
     }
   }
 }
@@ -301,12 +304,13 @@ struct ClipboardDragView: NSViewRepresentable {
       title: content.title, subtitle: content.subtitle, fileCount: content.stack,
       thumbnail: content.icon, swatch: content.swatch, scheme: scheme,
       deleteHover: deleteHover, footer: content.note, multilineContent: content.multiline,
-      tag: content.tag)
+      tag: content.tag, isImageThumbnail: content.isImageThumbnail)
   }
   static func make(
     title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
     scheme: ColorScheme, deleteHover: Bool = false,
-    footer: String? = nil, multilineContent: Bool = false, tag: String? = nil
+    footer: String? = nil, multilineContent: Bool = false, tag: String? = nil,
+    isImageThumbnail: Bool = false
   ) -> (image: NSImage, hotspot: NSPoint) {
     let displayTitle = DragCard.firstLine(title)
     let displaySubtitle = DragCard.firstLine(subtitle)
@@ -364,13 +368,24 @@ struct ClipboardDragView: NSViewRepresentable {
         let shift = CGFloat(layer) * 3
         let slot = NSRect(
           x: textX + shift, y: bounds.midY - 20 + (40 - side) - shift, width: side, height: side)
+        let clip = NSBezierPath(roundedRect: slot, xRadius: 6, yRadius: 6)
         NSGraphicsContext.saveGraphicsState()
-        NSBezierPath(roundedRect: slot, xRadius: 6, yRadius: 6).addClip()
+        clip.addClip()
+        if isImageThumbnail {
+          NSColor(DesignTokens.panelControl(scheme)).setFill()
+          clip.fill()
+        }
         let imageFrame =
-          fileCount > 0 ? slot : DragCard.imageFillFrame(size: thumbnail.size, in: slot)
+          fileCount > 0 && !isImageThumbnail
+          ? slot : DragCard.imageFillFrame(size: thumbnail.size, in: slot)
         thumbnail.draw(
           in: imageFrame, from: .zero, operation: .sourceOver, fraction: layer == 0 ? 1 : 0.45)
         NSGraphicsContext.restoreGraphicsState()
+        if isImageThumbnail {
+          NSColor(DesignTokens.lineBorder(scheme)).setStroke()
+          clip.lineWidth = 0.5
+          clip.stroke()
+        }
       }
       textX += 48
     }
@@ -597,10 +612,12 @@ struct ClipboardDragView: NSViewRepresentable {
 
   static func floatingContent(
     title: String, subtitle: String, fileCount: Int, thumbnail: NSImage?, swatch: NSColor?,
-    scheme: ColorScheme, multilineContent: Bool = false, tag: String? = nil
+    scheme: ColorScheme, multilineContent: Bool = false, tag: String? = nil,
+    isImageThumbnail: Bool = false
   ) -> NSImage {
     let horizontalPad: CGFloat = 14
     let isImageCard = thumbnail != nil && fileCount == 0
+    let isImageFileStack = thumbnail != nil && fileCount > 0 && isImageThumbnail
     let displayTitle =
       fileCount == 1
       ? String(title.prefix(while: { !$0.isNewline })) : DragCard.firstLine(title)
@@ -609,7 +626,8 @@ struct ClipboardDragView: NSViewRepresentable {
     let tagWidth = visibleTag.map { tagSize($0) } ?? 0
     let topRightReserve: CGFloat = tagWidth > 0 ? tagWidth + 8 : 0
     let leadingReserve: CGFloat =
-      swatch != nil ? 26 : (isImageCard ? 72 : (thumbnail != nil ? 40 : 0))
+      swatch != nil
+      ? 26 : (isImageCard ? 72 : (isImageFileStack ? 64 : (thumbnail != nil ? 40 : 0)))
     let fullTextWidth = DragCard.floatingWidth - horizontalPad * 2 - leadingReserve
     let firstLineWidth = fullTextWidth - topRightReserve
     let wrapsText = multilineContent && swatch == nil && visibleTag != "URL"
@@ -656,6 +674,30 @@ struct ClipboardDragView: NSViewRepresentable {
       clip.lineWidth = 0.5
       clip.stroke()
       textX += 72
+    } else if isImageFileStack, let thumbnail {
+      let layers = min(max(fileCount, 1), 3)
+      let side: CGFloat = layers > 1 ? 46 : 52
+      let step: CGFloat = 3
+      for layer in (0..<layers).reversed() {
+        let shift = CGFloat(layer) * step
+        let slot = NSRect(
+          x: textX + shift,
+          y: bounds.midY - side / 2 + CGFloat(layers - 1) * step / 2 - shift,
+          width: side, height: side)
+        let clip = NSBezierPath(roundedRect: slot, xRadius: 7, yRadius: 7)
+        NSGraphicsContext.saveGraphicsState()
+        clip.addClip()
+        NSColor(DesignTokens.panelControl(scheme)).setFill()
+        clip.fill()
+        let imageFrame = DragCard.imageFillFrame(size: thumbnail.size, in: slot)
+        thumbnail.draw(
+          in: imageFrame, from: .zero, operation: .sourceOver, fraction: layer == 0 ? 1 : 0.55)
+        NSGraphicsContext.restoreGraphicsState()
+        NSColor(DesignTokens.lineBorder(scheme)).setStroke()
+        clip.lineWidth = 0.5
+        clip.stroke()
+      }
+      textX += 64
     } else if let thumbnail {
       let layers = min(max(fileCount, 1), 3)
       let side: CGFloat = layers > 1 ? 28 : 32
