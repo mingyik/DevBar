@@ -673,3 +673,23 @@ func clipboardReadsAndClassifiesEachOriginalImageType(type: String) {
   #expect(controller.focusedItemID == targetID)
   #expect(controller.focusedIndex == 2)
 }
+
+@MainActor @Test func multipleFileDraggingItemsHaveValidFrames() throws {
+  let payloads = (1...5).map { index in
+    ClipboardPayload(
+      type: NSPasteboard.PasteboardType.fileURL.rawValue,
+      data: Data(URL(fileURLWithPath: "/tmp/example-\(index).jpg").absoluteString.utf8))
+  }
+  let entries = ClipboardController.pasteboardItems(payloads: payloads)
+  #expect(entries.count == 5)
+  let image = NSImage(size: NSSize(width: 160, height: 56))
+  let items = clipboardDraggingItems(
+    entries: entries, image: image, local: NSPoint(x: 40, y: 30),
+    hotspot: NSPoint(x: 10, y: 5))
+  #expect(items.count == 5)
+  #expect(items[0].draggingFrame == NSRect(x: 30, y: 25, width: 160, height: 56))
+  #expect(items[0].imageComponentsProvider != nil)
+  for item in items.dropFirst() {
+    #expect(item.draggingFrame == NSRect(x: 40, y: 30, width: 1, height: 1))
+  }
+}

@@ -17,6 +17,24 @@ enum ClipboardDragDeletePolicy {
   }
 }
 
+@MainActor
+func clipboardDraggingItems(
+  entries: [any NSPasteboardWriting], image: NSImage, local: NSPoint, hotspot: NSPoint
+) -> [NSDraggingItem] {
+  entries.enumerated().map { index, entry in
+    let item = NSDraggingItem(pasteboardWriter: entry)
+    if index == 0 {
+      item.setDraggingFrame(
+        NSRect(
+          x: local.x - hotspot.x, y: local.y - hotspot.y,
+          width: image.size.width, height: image.size.height), contents: image)
+    } else {
+      item.setDraggingFrame(NSRect(x: local.x, y: local.y, width: 1, height: 1), contents: nil)
+    }
+    return item
+  }
+}
+
 enum ClipboardRowHoverZone {
   /// Only the leading half of a clipboard cell triggers hover preview; the trailing half stays quiet for dragging.
   static func allowsPreview(localX: CGFloat, width: CGFloat) -> Bool {
@@ -129,26 +147,15 @@ struct ClipboardDragView: NSViewRepresentable {
       let entries: [any NSPasteboardWriting] =
         promise.map { [$0] } ?? ClipboardController.pasteboardItems(payloads: payloads)
       guard !entries.isEmpty else { return }
+      let card = DragCardImage.make(cardContent, scheme: scheme)
+      let local = convert(event.locationInWindow, from: nil)
+      let items = clipboardDraggingItems(
+        entries: entries, image: card.image, local: local, hotspot: card.hotspot)
       promisedFile = promise
       dragging = true
       onDragging?(true)
-      let card = DragCardImage.make(cardContent, scheme: scheme)
       deleteHover = false
       deletionPerformed = false
-      let local = convert(event.locationInWindow, from: nil)
-      let hotspot = NSPoint(x: card.hotspot.x, y: card.hotspot.y)
-      let items = entries.enumerated().map { index, entry in
-        let item = NSDraggingItem(pasteboardWriter: entry)
-        if index == 0 {
-          item.setDraggingFrame(
-            NSRect(
-              x: local.x - hotspot.x, y: local.y - hotspot.y, width: card.image.size.width,
-              height: card.image.size.height), contents: card.image)
-        } else {
-          item.setDraggingFrame(.zero, contents: NSImage(size: .zero))
-        }
-        return item
-      }
       showDeleteZones()
       let session = beginDraggingSession(with: items, event: event, source: self)
       session.animatesToStartingPositionsOnCancelOrFail = false
