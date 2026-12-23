@@ -1528,3 +1528,65 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   #expect(await previewVisibility() == "visible")
   #expect(controller.documents.url == file)
 }
+
+@MainActor @Test func openDocumentWaitsForWebViewReadyAfterHiddenRelease() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+
+  let suite = "devbar-open-after-release-\(UUID())"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let webRoot = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appending(path: "Web/dist")
+  let controller = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: webRoot, defaults: defaults,
+    startClipboardMonitoring: false,
+    screenStateStore: ScreenStateStore(directory: root.appending(path: "state")))
+  controller.model.autoImport = false
+  controller.model.page = .doc
+  controller.show(anchor: nil, activateApplication: false)
+  defer { controller.dismiss() }
+
+  let first = root.appending(path: "first.md")
+  let second = root.appending(path: "second.md")
+  try Data("# First\n\nOld body".utf8).write(to: first)
+  try Data("# Second\n\nNew body".utf8).write(to: second)
+
+  // First open also exercises cold-start WebView loading while page is .doc.
+  await controller.openDocument(first, previewMarkdown: true)
+  for _ in 0..<200 {
+    if !controller.model.documentLoading,
+      await controller.webHost.documentText() == "# First\n\nOld body"
+    {
+      break
+    }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(controller.documents.url == first)
+
+  // Simulate hiding the panel past the 60s idle release threshold.
+  controller.dismiss()
+  await controller.webHost.flushHiddenMemory()
+  #expect(!controller.webHost.isReady)
+
+  // Double-clicking a second markdown file rebuilds the WebView and opens immediately.
+  controller.show(anchor: nil, activateApplication: false)
+  #expect(!controller.webHost.isReady)
+  await controller.openDocument(second, previewMarkdown: true)
+  for _ in 0..<200 {
+    if !controller.model.documentLoading,
+      await controller.webHost.documentText() == "# Second\n\nNew body"
+    {
+      break
+    }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(controller.documents.url == second)
+  #expect(await controller.webHost.documentText() == "# Second\n\nNew body")
+  let heading = try await controller.webHost.webView.evaluateJavaScript(
+    "document.querySelector('#doc .preview h1')?.textContent"
+  )
+  #expect(heading as? String == "Second")
+}

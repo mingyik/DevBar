@@ -36,6 +36,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   private let handler: DevBarSchemeHandler
   private let logger = Logger(subsystem: "local.devbar.app", category: "web")
   private var ready = false
+  private var readyWaiters: [UUID: (CheckedContinuation<Bool, Never>, Task<Void, Never>)] = [:]
   private var pending: [String] = []
   private var deliveryTask: Task<Void, Never>?
   private var memorySource: DispatchSourceMemoryPressure?
@@ -63,6 +64,36 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     Task {
       await start()
       if !panelVisible { scheduleHiddenMemoryFlush() }
+    }
+  }
+
+  var isReady: Bool { ready && !webViewReleased }
+
+  func waitUntilReady(timeout: Duration = .seconds(5)) async -> Bool {
+    if isReady { return true }
+    if webViewReleased && !panelVisible { return false }
+    let id = UUID()
+    return await withCheckedContinuation { continuation in
+      let timer = Task { @MainActor [weak self] in
+        do { try await Task.sleep(for: timeout) } catch { return }
+        self?.resumeReadyWaiter(id: id, value: false)
+      }
+      readyWaiters[id] = (continuation, timer)
+    }
+  }
+
+  private func resumeReadyWaiter(id: UUID, value: Bool) {
+    guard let (continuation, timer) = readyWaiters.removeValue(forKey: id) else { return }
+    timer.cancel()
+    continuation.resume(returning: value)
+  }
+
+  private func resumeAllReadyWaiters(_ value: Bool) {
+    let waiters = Array(readyWaiters.values)
+    readyWaiters.removeAll()
+    for (continuation, timer) in waiters {
+      timer.cancel()
+      continuation.resume(returning: value)
     }
   }
 
@@ -382,6 +413,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       let reply = readyPayload()
       flushPending()
       applyContrast()
+      resumeAllReadyWaiters(true)
       return reply
     case "input.check":
       let bytes: Int
@@ -740,6 +772,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     ready = false
     loading = false
     webViewReleased = true
+    resumeAllReadyWaiters(false)
     logger.notice("webViewReleased")
   }
 

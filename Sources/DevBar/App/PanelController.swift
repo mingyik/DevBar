@@ -1128,6 +1128,12 @@ final class PanelController {
     let keepsDraftSilently =
       previewMarkdown && ["md", "markdown"].contains(url.pathExtension.lowercased())
     if !keepsDraftSilently {
+      if model.page == .doc && !webHost.isReady {
+        guard await webHost.waitUntilReady(), generation == openGeneration else {
+          finishDocumentLoadingIfCurrent(generation)
+          return
+        }
+      }
       guard await confirmReplaceIfNeeded(generation: generation) else {
         finishDocumentLoadingIfCurrent(generation)
         return
@@ -1145,6 +1151,12 @@ final class PanelController {
         model.toast = Strings.fileDropError(Self.dropReason(error))
       }
     case .success(let opened):
+      if model.page == .doc && !webHost.isReady {
+        guard await webHost.waitUntilReady(), generation == openGeneration else {
+          finishDocumentLoadingIfCurrent(generation)
+          return
+        }
+      }
       guard await stashCurrentDocumentDraft(), generation == openGeneration,
         !documents.saveInProgress
       else {
