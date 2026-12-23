@@ -1021,12 +1021,23 @@ private final class SidebarViewportFrames: NSObject {
     if controller.model.documentDisplay == "split" { break }
     try await Task.sleep(for: .milliseconds(20))
   }
+  let defaultSplitSize = controller.panel.frame.size
   #expect(controller.model.documentDisplay == "split")
   #expect(!controller.panel.styleMask.contains(.resizable))
-  #expect(!controller.panel.allowsCornerResize)
-  #expect(chrome.resizeCornerRect == nil)
-  #expect(cornerView.isHidden)
+  #expect(controller.panel.allowsCornerResize)
+  #expect(chrome.resizeCornerRect != nil)
+  #expect(!cornerView.isHidden)
   #expect(abs(controller.panel.frame.height - defaultPreviewSize.height) < 2)
+  var enlargedSplit = controller.panel.frame
+  enlargedSplit.size.width = min(
+    (controller.panel.screen?.visibleFrame.width ?? enlargedSplit.width),
+    defaultSplitSize.width + 80)
+  enlargedSplit.size.height = min(
+    (controller.panel.screen?.visibleFrame.height ?? enlargedSplit.height),
+    defaultSplitSize.height + 60)
+  controller.panel.setFrame(enlargedSplit, display: true)
+  #expect(abs(controller.panel.frame.width - enlargedSplit.width) < 2)
+  #expect(abs(controller.panel.frame.height - enlargedSplit.height) < 2)
 
   let visible = try #require(controller.panel.screen?.visibleFrame)
   var nearLeft = controller.panel.frame
@@ -1417,7 +1428,7 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   try #require(await controller.webHost.documentText() == "# next")
   #expect(controller.documents.url == next)
   #expect(controller.model.documentDisplay == display)
-  #expect(controller.panel.allowsCornerResize == (display == "preview"))
+  #expect(controller.panel.allowsCornerResize)
   let nextMode = try await controller.webHost.webView.evaluateJavaScript(
     """
     (() => {

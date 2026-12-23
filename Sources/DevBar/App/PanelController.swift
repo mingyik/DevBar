@@ -19,7 +19,7 @@ final class PanelController {
   let documents: DocumentSession
   private var updateWindow: UpdateWindowController?
   private var jsonCustomSize: CGSize?
-  private var documentPreviewCustomSize: CGSize?
+  private var documentCustomSize: CGSize?
   private var documentSidebarOverlap: CGFloat = 0
   private var openGeneration = 0
   private var loadingDocumentID: String?
@@ -249,7 +249,7 @@ final class PanelController {
           self.jsonCustomSize = self.panel.frame.size
         } else {
           let sidebar = self.model.documentSidebarPresentationWidth
-          self.documentPreviewCustomSize = CGSize(
+          self.documentCustomSize = CGSize(
             width: max(0, self.panel.frame.width - sidebar), height: self.panel.frame.height)
         }
         self.windowUserMoved = true
@@ -269,12 +269,13 @@ final class PanelController {
     watchSize()
   }
 
-  private var allowsPreviewResize: Bool {
-    model.page == .doc && !model.dropActive && model.documentDisplay == "preview"
+  private var allowsDocumentResize: Bool {
+    model.page == .doc && !model.dropActive
+      && ["preview", "split", "source"].contains(model.documentDisplay)
   }
 
   private var allowsPanelCornerResize: Bool {
-    (model.page == .json && !model.dropActive) || allowsPreviewResize
+    (model.page == .json && !model.dropActive) || allowsDocumentResize
   }
 
   private func updatePanelResizability(visibleFrame: CGRect, sidebar: CGFloat) {
@@ -293,7 +294,7 @@ final class PanelController {
     if previous != next {
       windowUserMoved = false
       jsonCustomSize = nil
-      documentPreviewCustomSize = nil
+      documentCustomSize = nil
       if next != .doc {
         documentSidebarOverlap = 0
         finishDocumentLoading()
@@ -375,7 +376,7 @@ final class PanelController {
     layoutAnimationTask?.cancel()
     finishDocumentLoading()
     jsonCustomSize = nil
-    documentPreviewCustomSize = nil
+    documentCustomSize = nil
     panel.orderOut(nil)
     previewHideTask?.cancel()
     hideClipboardPreview()
@@ -699,7 +700,7 @@ final class PanelController {
       let availableWidth = panel.frame.maxX - layoutVisible.minX
       if availableWidth > 0 {
         let minimumWidth =
-          allowsPreviewResize && model.documentSidebarVisible
+          allowsDocumentResize && model.documentSidebarVisible
           ? ceil(
             Self.cornerResizeMinimum.width
               + max(0, PanelLayout.sidebarWidth - documentSidebarOverlap)) : 0
@@ -717,7 +718,7 @@ final class PanelController {
         model.documentSidebarWidth = layout.sidebarWidth
       }
       sidebar = max(0, layout.sidebarWidth - documentSidebarOverlap)
-      if allowsPreviewResize, let custom = documentPreviewCustomSize {
+      if allowsDocumentResize, let custom = documentCustomSize {
         let customWidth = min(
           layoutVisible.width, ceil(max(Self.cornerResizeMinimum.width, custom.width) + sidebar))
         let customHeight = min(
@@ -811,12 +812,11 @@ final class PanelController {
     let resolved = ["source", "preview", "split"].contains(mode) ? mode : "preview"
     guard documentID == documents.documentID else { return }
     let changed = model.documentDisplay != resolved
-    let hadCustomPreviewSize = documentPreviewCustomSize != nil
-    if resolved != "preview" {
-      documentPreviewCustomSize = nil
+    if changed {
+      documentCustomSize = nil
     }
     model.documentDisplay = resolved
-    if changed || hadCustomPreviewSize {
+    if changed {
       reposition(animated: false, anchorTrailingEdge: true)
     }
   }
@@ -1013,7 +1013,7 @@ final class PanelController {
     finishDocumentLoading()
     model.documentDirty = false
     model.documentDisplay = display
-    documentPreviewCustomSize = nil
+    documentCustomSize = nil
     if model.page == .doc { reposition(animated: false, anchorTrailingEdge: true) }
     webHost.resetDocument(display: display)
   }
