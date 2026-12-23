@@ -267,8 +267,10 @@ export async function renderDocument(
     for (let start = 0; start < pending.length && isCurrent(); start += 4) {
       await Promise.all(
         pending.slice(start, start + 4).map(async (placeholder) => {
+          const address = placeholder.dataset.imageAddress?.trim() ?? "";
+          if (!address || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(address)) return;
           const source = await options
-            .loadImage?.(placeholder.dataset.imageAddress ?? "")
+            .loadImage?.(address)
             .catch(() => undefined);
           if (!source?.startsWith("data:image/")) return;
           const image = localImage(placeholder, source);

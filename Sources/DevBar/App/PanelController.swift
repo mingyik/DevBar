@@ -152,6 +152,11 @@ final class PanelController {
       guard let self, documents.documentID == id else { return nil }
       return documents.imageBase
     }
+    webHost.canLoadRemoteImage = { [weak self] id in
+      guard let self else { return false }
+      return model.page == .doc && model.documentDisplay != "source"
+        && !model.documentLoading && documents.documentID == id
+    }
     webHost.canPickImages = { [weak self] in
       guard let self else { return false }
       return self.model.page == .doc && self.model.documentDisplay != "preview"

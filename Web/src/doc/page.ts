@@ -1,3 +1,4 @@
+import { RemoteImages } from "./remote-images";
 import {
   imageReferences,
   imageWidthChange,
@@ -67,6 +68,7 @@ export type DocumentState = PageState & {
 export class DocPage {
   private language = new Compartment();
   private mode: DocMode = "markdown";
+  private remoteImages: RemoteImages;
   private closeImage: () => void;
   private languageMode: DocMode = "markdown";
   private locked = false;
@@ -214,6 +216,17 @@ export class DocPage {
     );
     if (typeof ResizeObserver !== "undefined")
       new ResizeObserver(fitPreview).observe(shell.preview);
+    this.remoteImages = new RemoteImages(
+      shell.preview,
+      () => this.documentID,
+      () =>
+        !this.released &&
+        !this.exportInProgress &&
+        !shell.root.hidden &&
+        this.mode === "markdown" &&
+        this.display !== "source" &&
+        !shell.preview.classList.contains("document-preview-pending"),
+    );
     this.closeImage = bindLocalImages(shell.preview, (...args) => {
       void this.imageMenu(...args);
     });
@@ -345,6 +358,7 @@ export class DocPage {
     display?: DisplayMode,
     modeLocked?: boolean,
   ) {
+    this.remoteImages.clear();
     this.closeImage?.();
     clearTimeout(this.draftTimer);
     const extension = fileName?.split(".").pop()?.toLowerCase();
@@ -747,6 +761,7 @@ export class DocPage {
     }
   }
   clear() {
+    this.remoteImages.clear();
     this.shell.replace("", "devbar.clear");
     this.locked = false;
     this.setMode("markdown");
@@ -804,6 +819,7 @@ export class DocPage {
       .then(() => {
         if (this.released || this.pending !== pending || this.renderKey !== key)
           return false;
+        if (this.mode === "markdown") this.remoteImages.refresh();
         for (const diagram of Array.from(
           this.shell.preview.querySelectorAll<HTMLElement>(".mmd"),
         )) {
@@ -851,6 +867,7 @@ export class DocPage {
 
   async releaseMemory(): Promise<void> {
     document.querySelector(".doc-image-caret")?.remove();
+    this.remoteImages.clear();
     this.closeImage?.();
     if (this.exportMenu.matches(":popover-open")) this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);
@@ -947,6 +964,7 @@ export class DocPage {
     };
   }
   async restore(state: Partial<DocumentState>) {
+    this.remoteImages.clear();
     clearTimeout(this.draftTimer);
     this.importRevision++;
     this.shell.preview.classList.remove("document-preview-rendering");

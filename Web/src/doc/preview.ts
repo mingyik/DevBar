@@ -194,6 +194,11 @@ export function createMarkdownPreview(
     const template = doc.createElement("template");
     template.innerHTML = rawHTML;
     prepareTables(template.content);
+    // Only placeholders generated from an img may initiate a load.
+    for (const node of Array.from(
+      template.content.querySelectorAll("[data-image-address]"),
+    ))
+      node.removeAttribute("data-image-address");
     for (const image of Array.from(template.content.querySelectorAll("img"))) {
       const address = image.getAttribute("src") ?? "";
       image.removeAttribute("srcset");

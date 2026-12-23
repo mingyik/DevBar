@@ -68,6 +68,11 @@ export async function exportPreview(
   );
   for (const button of Array.from(root.querySelectorAll(".diagram-copy")))
     button.remove();
+  for (const item of Array.from(root.querySelectorAll(".external-image"))) {
+    item.querySelector(".image-load")?.remove();
+    item.removeAttribute("data-image-address");
+    item.removeAttribute("title");
+  }
   document.body.append(root);
   try {
     await document.fonts.ready;

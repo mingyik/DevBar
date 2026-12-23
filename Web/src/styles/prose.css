@@ -263,3 +263,25 @@
   max-height: none;
   cursor: zoom-out;
 }
+.prose .image-load {
+  font: inherit;
+  color: inherit;
+  background: var(--panel-control);
+  border: var(--stroke-hairline) solid var(--line-border);
+  border-radius: var(--radius-small);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.prose .image-inline:has(.image-load) {
+  cursor: pointer;
+}
+.prose .image-inline .image-load {
+  border: none;
+  padding: 0;
+  background: none;
+  white-space: nowrap;
+}
+.prose .image-load:disabled {
+  color: var(--text-tertiary);
+  cursor: progress;
+}

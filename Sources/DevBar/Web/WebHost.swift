@@ -19,6 +19,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var lastPreviewImagePath: String? { previewImage.lastSavedPath }
   var acceptsFiles: (() -> Bool)?
   var receivedFiles: (([URL], NSPoint) -> Void)?
+  var canLoadRemoteImage: ((String?) -> Bool)?
+  private var activeRemoteImages = 0
   var canPickImages: (() -> Bool)?
   var pickImages: (() -> Void)?
   var saveDocument: ((String, String?) async -> String)?
@@ -324,6 +326,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     guard let raw = message.body as? String, let envelope = BridgeEnvelope.decode(raw) else {
       return (nil, "bad envelope")
     }
+    if envelope.type == "doc.remoteImage" {
+      guard message.frameInfo.isMainFrame, message.webView === webView,
+        message.frameInfo.securityOrigin.protocol == "devbar",
+        message.frameInfo.securityOrigin.host == "app"
+      else { return (#"{"status":"blocked"}"#, nil) }
+    }
     logger.notice("bridgeIn type=\(envelope.type, privacy: .public)")
     return (await handle(envelope), nil)
   }
@@ -520,6 +528,27 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         }
       }
       return "{}"
+    case "doc.remoteImage":
+      let id = payload["documentId"]?.stringValue
+      let revision = generation
+      guard panelVisible, webView.window?.isVisible == true, activeRemoteImages < 4,
+        payload["documentId"] == (id.map(BridgeJSON.string) ?? .null),
+        canLoadRemoteImage?(id) == true, let address = payload["address"]?.stringValue
+      else { return #"{"status":"blocked"}"# }
+      activeRemoteImages += 1
+      defer { activeRemoteImages -= 1 }
+      do {
+        let source = try await RemoteDocumentImage.load(address)
+        guard panelVisible, revision == generation, canLoadRemoteImage?(id) == true else {
+          return #"{"status":"blocked"}"#
+        }
+        // The loader returns only a fixed MIME prefix and base64, both JSON-safe.
+        return #"{"status":"ok","source":"\#(source)"}"#
+      } catch let error as RemoteDocumentImage.Failure {
+        return #"{"status":"\#(error.rawValue)"}"#
+      } catch {
+        return #"{"status":"failed"}"#
+      }
     case "doc.image":
       guard let address = payload["address"]?.stringValue else { return "{}" }
       let base = documentImageBase?(payload["documentId"]?.stringValue)

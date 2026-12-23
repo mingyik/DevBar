@@ -34,7 +34,7 @@ export function bindLocalImages(
   function context(event: MouseEvent) {
     if (!(event.target instanceof HTMLImageElement)) return;
     const address = addresses.get(event.target);
-    if (!address) return;
+    if (!address || /^https:/i.test(address)) return;
     event.preventDefault();
     const matches = Array.from(root.querySelectorAll("img")).filter(
       (img) => addresses.get(img) === address,

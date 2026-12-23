@@ -41,6 +41,7 @@ function splitPage(focused = false) {
     display: "split",
     layoutReadyAt: 0,
     previewAllowed: true,
+    remoteImages: { refresh: vi.fn() },
     locked: true,
     mode: "markdown",
     renderKey: "",

@@ -10,6 +10,8 @@ export const strings = {
   clear: "清空",
   remoteImage: "外部图片未加载",
   localImageMissing: "本地图片未加载",
+  loadingImage: "加载中…",
+  retryImage: "重试",
   loadImage: "加载图片",
   imagePreview: "图片预览",
   closeImage: "关闭",
