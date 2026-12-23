@@ -1,3 +1,4 @@
+import { imagePlaceholder } from "./image-placeholder";
 import MarkdownIt, { type Token } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
 import createDOMPurify from "dompurify";
@@ -30,6 +31,9 @@ const sanitizeOptions = {
     "class",
     "data-image-address",
     "data-image-alt",
+    "data-image-width",
+    "data-image-height",
+    "data-image-align",
     "data-src",
     "data-idx",
     "data-line",
@@ -194,19 +198,7 @@ export function createMarkdownPreview(
       const address = image.getAttribute("src") ?? "";
       image.removeAttribute("srcset");
       if (!/^(?:devbar:|data:)/i.test(address.trim())) {
-        const placeholder = doc.createElement("span");
-        placeholder.className = "external-image";
-        placeholder.dataset.imageAddress = address;
-        placeholder.dataset.imageAlt = image.alt;
-        const label = doc.createElement("span");
-        label.textContent = /^https?:\/\//i.test(address)
-          ? "外部图片未加载"
-          : "本地图片未加载";
-        const url = doc.createElement("span");
-        url.className = "image-address";
-        url.textContent = address;
-        placeholder.append(label, url);
-        image.replaceWith(placeholder);
+        image.replaceWith(imagePlaceholder(image, address.trim()));
       }
     }
     for (const element of Array.from(

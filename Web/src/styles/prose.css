@@ -98,15 +98,60 @@
 .prose .external-image {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  gap: 4px;
   padding: 10px;
   border: var(--stroke-hairline) solid var(--line-border);
   border-radius: var(--radius-small);
-  gap: 4px;
-}
-.prose .image-address {
-  color: var(--text-tertiary);
+  background: var(--panel-control);
   font-size: 0.9em;
   overflow-wrap: anywhere;
+}
+.prose .image-inline {
+  display: inline-flex;
+  flex-direction: row;
+  vertical-align: middle;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 5px;
+  line-height: 1.35;
+}
+.prose .image-inline .image-label {
+  max-width: 12em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prose .image-host {
+  color: var(--text-tertiary);
+  font-size: 0.9em;
+}
+.prose .image-inline .image-host {
+  display: none;
+}
+.prose [data-image-align="middle"] {
+  vertical-align: middle;
+}
+.prose [data-image-align="top"] {
+  vertical-align: top;
+}
+.prose [data-image-align="bottom"] {
+  vertical-align: bottom;
+}
+.prose [data-image-align="baseline"] {
+  vertical-align: baseline;
+}
+.prose [data-image-align="text-top"] {
+  vertical-align: text-top;
+}
+.prose [data-image-align="text-bottom"] {
+  vertical-align: text-bottom;
+}
+.prose [data-image-align="sub"] {
+  vertical-align: sub;
+}
+.prose [data-image-align="super"] {
+  vertical-align: super;
 }
 .prose .task-list-item {
   list-style: none;

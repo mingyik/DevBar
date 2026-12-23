@@ -1,3 +1,4 @@
+import { alignment, dimension } from "./image-placeholder";
 import { strings } from "../strings";
 
 const addresses = new WeakMap<HTMLImageElement, string>();
@@ -7,7 +8,13 @@ export function localImage(placeholder: HTMLElement, source: string) {
   const alt = placeholder.dataset.imageAlt ?? "";
   const size = /-w([1-9]\d{0,4})$/.exec(alt);
   image.alt = size ? alt.slice(0, size.index) : alt;
-  if (size) image.width = Number(size[1]);
+  const width =
+    dimension(placeholder.dataset.imageWidth) ?? dimension(size?.[1]);
+  const height = dimension(placeholder.dataset.imageHeight);
+  const align = alignment(placeholder.dataset.imageAlign);
+  if (width) image.width = width;
+  if (height) image.height = height;
+  if (align) image.dataset.imageAlign = align;
   addresses.set(image, placeholder.dataset.imageAddress?.trim() ?? "");
   image.src = source;
   return image;
