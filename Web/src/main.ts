@@ -244,7 +244,10 @@ async function start(): Promise<void> {
         await json.restore(reply.state as Partial<PageState>);
       else if (page === "qr")
         await qr.restore(reply.state as Partial<PageState>);
-      else await doc.restore(reply.state as Partial<PageState>);
+      else {
+        if (reply.previewPending === true) doc.setPreviewPending(true);
+        await doc.restore(reply.state as Partial<PageState>);
+      }
   }
   window.__devbar = bridge;
   const reply = await post("app.ready", { version: "1" });

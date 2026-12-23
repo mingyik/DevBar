@@ -756,6 +756,7 @@ export class DocPage {
   }
   setPreviewPending(pending: boolean) {
     this.shell.preview.classList.toggle("document-preview-pending", pending);
+    if (!pending) this.refresh();
   }
 
   private currentRenderKey() {
@@ -831,7 +832,8 @@ export class DocPage {
   refresh() {
     if (
       (this.display === "preview" || this.display === "split") &&
-      !this.shell.root.hidden
+      !this.shell.root.hidden &&
+      !this.shell.preview.classList.contains("document-preview-pending")
     )
       void this.render();
   }
@@ -994,6 +996,7 @@ export class DocPage {
     this.emitMode();
     if (
       this.previewAllowed &&
+      !this.shell.preview.classList.contains("document-preview-pending") &&
       (this.display === "preview" || this.display === "split")
     )
       await this.render();

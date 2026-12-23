@@ -145,7 +145,13 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     return true
   }
 
+  private var deferredPreviewPending: Bool?
+
   func setDocumentPreviewPending(_ pending: Bool) {
+    guard ready else {
+      deferredPreviewPending = pending
+      return
+    }
     send(type: "doc.previewPending", payload: ["pending": .bool(pending)])
   }
 
@@ -522,6 +528,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     case "state.load":
       let screen = payload["screen"]?.stringValue ?? ""
       if let saved = await store.load(screen: screen) {
+        if screen == "doc", deferredPreviewPending == true {
+          return #"{"previewPending":true,"state":"# + saved + "}"
+        }
         return #"{"state":"# + saved + "}"
       }
       return #"{"state":null}"#
@@ -603,6 +612,11 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   }
 
   private func flushPending() {
+    // Apply the latest loading state before screen.show can render the previous file.
+    if let loading = deferredPreviewPending {
+      deferredPreviewPending = nil
+      setDocumentPreviewPending(loading)
+    }
     let queued = pending
     pending.removeAll()
     for envelope in queued {

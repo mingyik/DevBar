@@ -46,3 +46,19 @@ import Testing
   #expect(Data(imported.text.utf8) == bytes)
   #expect(imported.route == .doc(.mermaid))
 }
+
+@Test func fileRouteOnlyReadsPrefixForAmbiguousExtensions() {
+  var reads = 0
+  func readPrefix() -> String {
+    reads += 1
+    return "{}"
+  }
+  for name in ["draft.md", "draft.markdown", "diagram.mmd", "data.json", "photo.jpg"] {
+    _ = FileRoute.route(fileName: name, sniff: readPrefix())
+  }
+  #expect(reads == 0)
+  for name in ["data.txt", "data"] {
+    _ = FileRoute.route(fileName: name, sniff: readPrefix())
+  }
+  #expect(reads == 2)
+}

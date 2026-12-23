@@ -11,13 +11,13 @@ public enum FileRoute: Equatable, Sendable {
   case tools
   case doc(DocMode?)
   case rejected(FileDropReason)
-  public static func route(fileName: String, sniff: String?) -> FileRoute {
+  public static func route(fileName: String, sniff: @autoclosure () -> String?) -> FileRoute {
     switch (fileName as NSString).pathExtension.lowercased() {
     case "json", "jsonc", "geojson": return .tools
     case "md", "markdown": return .doc(.markdown)
     case "mmd", "mermaid": return .doc(.mermaid)
     case "txt", "":
-      let prefix = sniff?.trimmingCharacters(in: .whitespacesAndNewlines).first
+      let prefix = sniff()?.trimmingCharacters(in: .whitespacesAndNewlines).first
       return prefix == "{" || prefix == "[" ? .tools : .rejected(.unsupportedType)
     default: return .rejected(.unsupportedType)
     }
@@ -59,8 +59,8 @@ public enum FileDropReader {
       if !preserveBytes && data.starts(with: [0xEF, 0xBB, 0xBF]) { data.removeFirst(3) }
       guard let decoded = String(data: data, encoding: .utf8) else { return .failure(.notUTF8) }
       let text = preserveBytes ? String(decoding: data, as: UTF8.self) : decoded
-      let sniff = String(text.prefix(4096))
-      let route = FileRoute.route(fileName: file.lastPathComponent, sniff: sniff)
+      let route = FileRoute.route(
+        fileName: file.lastPathComponent, sniff: String(text.prefix(4096)))
       if case .rejected(let reason) = route { return .failure(reason) }
       return .success(
         DroppedFile(
