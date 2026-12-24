@@ -139,12 +139,12 @@ try {
   // HTTPS images auto-load with bounded concurrency; logo fails once and waits for retry.
   await page.waitForFunction(
     () =>
-      document.querySelectorAll(".remote-image-loaded img").length === 3 &&
+      document.querySelectorAll(".remote-image-loaded img").length === 4 &&
       document.querySelector(".image-inline button")?.textContent === "重试",
   );
   assert.ok((await page.evaluate(() => window.maxActive)) <= 3);
   const callsAfterFirstLoad = await page.evaluate(() => window.calls.length);
-  assert.equal(callsAfterFirstLoad, 4);
+  assert.equal(callsAfterFirstLoad, 5);
   // Re-rendering does not loop-retry the failed image or refetch cached ones.
   await page.evaluate(() => window.redraw("编辑"));
   assert.equal(
@@ -166,7 +166,7 @@ try {
   // Clicking retry loads the failed inline image and restores its size & alignment.
   await page.locator(".image-inline button").click();
   await page.waitForFunction(
-    () => document.querySelectorAll(".remote-image-loaded img").length === 4,
+    () => document.querySelectorAll(".remote-image-loaded img").length === 5,
   );
   assert.deepEqual(
     await page
