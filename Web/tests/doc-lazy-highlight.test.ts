@@ -9,6 +9,7 @@ import {
 vi.mock("shiki/core", { spy: true });
 afterEach(async () => {
   await releaseHighlighter();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 it("skips Shiki for unsupported and unlabelled fences", async () => {
@@ -38,4 +39,15 @@ it("does not cache a superseded language load", async () => {
   await releaseHighlighter();
   expect(await old).toContain("code plain");
   expect(await highlightCode("let x=1", "swift", "dark")).toContain("shiki");
+});
+
+it("keeps the original source on grammar failure and permits a retry", async () => {
+  const core = await getHighlighter();
+  vi.spyOn(core, "loadLanguage").mockRejectedValueOnce(
+    new Error("unavailable"),
+  );
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  expect(await highlightCode("<x>", "swift", "dark")).toContain("&lt;x&gt;");
+  expect(warning).toHaveBeenCalledOnce();
+  expect(await highlightCode("<x>", "swift", "dark")).toContain("shiki");
 });

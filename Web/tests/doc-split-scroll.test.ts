@@ -32,7 +32,7 @@ function splitPage(focused = false) {
     scrollHeight: 900,
     clientHeight: 100,
     scrollTop: 0,
-    classList: { toggle: () => {} },
+    classList: { toggle: () => {}, remove: vi.fn() },
     querySelectorAll: () => [],
   };
   const view = { hasFocus: focused, scrollDOM: editor };
@@ -172,7 +172,6 @@ it("reports failed renders, ignores superseded loads and signals success on a vi
   });
   vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
   Object.assign(preview, { getClientRects: () => [{}] });
-  Object.assign(preview.classList, { remove: vi.fn() });
   Object.assign(page, { loadID: 1, importRevision: 1, documentID: "test" });
   const render = vi
     .spyOn(page, "render")
@@ -197,3 +196,46 @@ it("reports failed renders, ignores superseded loads and signals success on a vi
     expect.stringContaining("doc.loaded"),
   );
 });
+
+it.each(["png", "pdf", "html"] as const)(
+  "reveals prose before hydration and gates %s export on the complete render",
+  async (format) => {
+    const { page, preview, nextFrame } = splitPage();
+    Object.assign(page, { loadID: 5, importRevision: 5, documentID: "first" });
+    Object.assign(preview, { getClientRects: () => [{}] });
+    vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
+    const events: string[] = [];
+    vi.stubGlobal("window", {
+      webkit: {
+        messageHandlers: {
+          devbar: {
+            postMessage: async (raw: string) => {
+              events.push(JSON.parse(raw).type);
+              return "{}";
+            },
+          },
+        },
+      },
+    });
+    const gate = deferred();
+    vi.mocked(renderDocument).mockImplementationOnce(
+      async (_root, _text, options) => {
+        await options.onMounted?.();
+        await gate.promise;
+      },
+    );
+    const opening = page["finishImport"](5);
+    nextFrame();
+    expect(events).toEqual(["doc.loaded"]);
+    expect(preview.classList.remove).toHaveBeenCalledWith(
+      "document-preview-pending",
+    );
+    const exporting = page.export(format);
+    await Promise.resolve();
+    expect(exportPreview).not.toHaveBeenCalled();
+    gate.resolve();
+    await Promise.all([opening, exporting]);
+    expect(events).toEqual(["doc.loaded", "doc.hydrated"]);
+    expect(exportPreview).toHaveBeenCalledWith(page.shell, undefined, format);
+  },
+);

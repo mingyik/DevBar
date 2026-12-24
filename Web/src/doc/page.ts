@@ -415,34 +415,53 @@ export class DocPage {
       !this.released;
     const payload = { loadID, documentId: this.documentID };
     this.released = false;
+    let mounted = false;
+    let notified = false;
+    let hydrated = false;
+    const complete = () => {
+      if (current() && notified && hydrated) void post("doc.hydrated", payload);
+    };
+    const reveal = async () => {
+      if (!current() || mounted) return;
+      mounted = true;
+      this.shell.preview.classList.remove("document-preview-pending");
+      // Yield a paint opportunity before loading grammars or rendering diagrams.
+      // Occluded WKWebViews can pause animation frames, so bound the wait.
+      await new Promise<void>((resolve) => {
+        const visible = () => {
+          if (notified || !current() || this.shell.root.hidden) return;
+          const target =
+            this.display === "source" ? this.shell.source : this.shell.preview;
+          if (
+            target.hidden ||
+            !target.getClientRects().length ||
+            getComputedStyle(target).visibility !== "visible"
+          )
+            return;
+          notified = true;
+          clearTimeout(fallback);
+          void post("doc.loaded", payload);
+          complete();
+          setTimeout(resolve, 0);
+        };
+        const fallback = setTimeout(() => {
+          visible();
+          resolve();
+        }, 32);
+        requestAnimationFrame(visible);
+      });
+    };
     try {
-      if (this.display !== "source" && !(await this.render())) {
-        if (current()) void post("doc.renderFailed", payload);
+      if (this.display !== "source" && !(await this.render(reveal))) {
+        if (current() && !notified) void post("doc.renderFailed", payload);
         return;
       }
       if (!current()) return;
-      this.shell.preview.classList.remove("document-preview-pending");
-      // Occluded WKWebViews can pause animation frames. In that case only
-      // acknowledge a completed render with a visible, laid-out target.
-      let notified = false;
-      const visible = () => {
-        if (notified || !current() || this.shell.root.hidden) return;
-        const target =
-          this.display === "source" ? this.shell.source : this.shell.preview;
-        if (
-          target.hidden ||
-          !target.getClientRects().length ||
-          getComputedStyle(target).visibility !== "visible"
-        )
-          return;
-        notified = true;
-        clearTimeout(fallback);
-        void post("doc.loaded", payload);
-      };
-      const fallback = setTimeout(visible, 32);
-      requestAnimationFrame(visible);
+      if (!mounted) void reveal();
+      hydrated = true;
+      complete();
     } catch {
-      if (current()) void post("doc.renderFailed", payload);
+      if (current() && !notified) void post("doc.renderFailed", payload);
     }
   }
   retryPreview(loadID: number) {
@@ -813,13 +832,14 @@ export class DocPage {
   private currentRenderKey() {
     return `${this.documentID}:${this.theme()}:${this.mode}:${this.shell.text}`;
   }
-  async render() {
+  async render(onMounted?: () => Promise<void>) {
+    const revision = this.importRevision;
     this.released = false;
     while (performance.now() < this.layoutReadyAt) {
       await new Promise<void>((resolve) =>
         setTimeout(resolve, this.layoutReadyAt - performance.now()),
       );
-      if (this.released) return false;
+      if (this.released || revision !== this.importRevision) return false;
     }
     if (!this.previewAllowed) return false;
     if (!this.locked) this.setMode(detectDocMode(this.shell.text));
@@ -843,6 +863,12 @@ export class DocPage {
         theme: this.theme(),
         mode: this.mode,
         documentId,
+        onMounted,
+        isActive: () =>
+          !this.released &&
+          this.importRevision === revision &&
+          this.documentID === documentId &&
+          this.renderKey === key,
         loadImage: async (address) => {
           const reply = await post("doc.image", {
             address,
@@ -853,7 +879,13 @@ export class DocPage {
       },
     )
       .then(() => {
-        if (this.released || this.pending !== pending || this.renderKey !== key)
+        if (
+          this.released ||
+          this.pending !== pending ||
+          this.renderKey !== key ||
+          this.documentID !== documentId ||
+          revision !== this.importRevision
+        )
           return false;
         if (this.mode === "markdown") this.remoteImages.refresh();
         for (const diagram of Array.from(
@@ -909,8 +941,9 @@ export class DocPage {
     this.closeImage?.();
     if (this.exportMenu.matches(":popover-open")) this.exportMenu.hidePopover();
     clearTimeout(this.draftTimer);
-    await this.cacheDraft();
+    const draft = this.cacheDraft();
     this.released = true;
+    this.importRevision++;
     clearTimeout(this.timer);
     clearTimeout(this.previewTimer);
     this.previewPendingSince = undefined;
@@ -922,7 +955,7 @@ export class DocPage {
       this.shell.preview,
     );
     releaseMermaidCache();
-    await releaseHighlighter();
+    await Promise.all([draft, releaseHighlighter()]);
   }
   async export(format: PreviewExportFormat = "png") {
     if (!this.previewAllowed || this.exportInProgress) return;

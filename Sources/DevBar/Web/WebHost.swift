@@ -650,11 +650,13 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         onDocumentDirty?(dirty)
       }
       return "{}"
-    case "doc.imported", "doc.loaded", "doc.renderFailed":
+    case "doc.imported", "doc.loaded", "doc.hydrated", "doc.renderFailed":
       guard payload["loadID"] == .number(Double(loadID)) else { return "{}" }
       if envelope.type == "doc.imported" {
         imported = true
         trace("documentImported")
+      } else if envelope.type == "doc.hydrated" {
+        trace("documentHydrated")
       } else if envelope.type == "doc.loaded" {
         trace("documentFirstVisible")
         onDocumentLoaded?(payload["documentId"]?.stringValue)

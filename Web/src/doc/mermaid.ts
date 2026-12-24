@@ -331,10 +331,9 @@ export async function renderMermaidElements(
   root: HTMLElement,
   theme: Theme,
   isCancelled?: () => boolean,
+  elements = Array.from(root.querySelectorAll<HTMLElement>(".mmd[data-src]")),
 ) {
-  for (const element of Array.from(
-    root.querySelectorAll<HTMLElement>(".mmd[data-src]"),
-  )) {
+  for (const element of elements) {
     if (isCancelled?.()) return;
     const source = element.dataset.src ?? "";
     try {

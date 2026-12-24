@@ -174,8 +174,6 @@ export function createMarkdownPreview(
   // The active preview already holds these strings. Keep references only for
   // its last completed render so long documents cannot churn the FIFO on edits.
   let active: { theme: Theme; html: Map<string, string> } | undefined;
-  const pendingBlocks = new Map<string, Promise<string>>();
-  let memoryGeneration = 0;
   let lastText: string | undefined,
     lastHTML = "";
   md.renderer.rules.fence = (tokens, index, _options, env) => {
@@ -275,67 +273,28 @@ export function createMarkdownPreview(
   ): Promise<PreviewBlock[] | null> {
     const rawBlocks = parseBlocks.parse(text);
     if (!isCurrent()) return null;
-    const generation = memoryGeneration;
-    const ready: (PreviewBlock | undefined)[] = new Array(rawBlocks.length);
-    const pending: Promise<void>[] = [];
-    rawBlocks.forEach((block, index) => {
+    // Cache sanitized markup only. Highlighting belongs to the mounted revision.
+    const blocks = rawBlocks.map((block) => {
       const cacheKey = `${theme}\0${block.raw}`;
-      const hit =
+      let html =
         (active?.theme === theme ? active.html.get(block.raw) : undefined) ??
         blockCache.get(cacheKey);
-      if (hit !== undefined) {
-        ready[index] = {
-          key: block.raw,
-          html: hit,
-          mermaidSource: block.mermaidSource,
-        };
-        return;
+      if (html === undefined) {
+        html = sanitize(block.raw, block.sources);
+        blockCache.set(cacheKey, html);
       }
-      pending.push(
-        (async () => {
-          let work = pendingBlocks.get(cacheKey);
-          if (!work) {
-            work = (async () => {
-              const clean = sanitize(block.raw, block.sources);
-              const final = await highlightPlainBlocks(clean, theme);
-              if (generation === memoryGeneration) {
-                blockCache.set(cacheKey, final);
-                pendingBlocks.delete(cacheKey);
-              }
-              return final;
-            })();
-            pendingBlocks.set(cacheKey, work);
-            void work.catch(() => {
-              if (pendingBlocks.get(cacheKey) === work)
-                pendingBlocks.delete(cacheKey);
-            });
-          }
-          const html = await work;
-          ready[index] = {
-            key: block.raw,
-            html,
-            mermaidSource: block.mermaidSource,
-          };
-        })(),
-      );
+      return { key: block.raw, html, mermaidSource: block.mermaidSource };
     });
-    if (pending.length > 0) await Promise.all(pending);
-    if (!isCurrent()) return null;
-    const blocks = ready as PreviewBlock[];
-    if (generation === memoryGeneration) {
-      active = {
-        theme,
-        html: new Map(blocks.map((block) => [block.key, block.html])),
-      };
-    }
+    active = {
+      theme,
+      html: new Map(blocks.map((block) => [block.key, block.html])),
+    };
     return blocks;
   }
   function releaseMemory(): void {
     active = undefined;
     parseBlocks.clear();
-    memoryGeneration += 1;
     blockCache.clear();
-    pendingBlocks.clear();
     lastText = undefined;
     lastHTML = "";
   }

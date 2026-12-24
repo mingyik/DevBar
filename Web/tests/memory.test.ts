@@ -25,10 +25,11 @@ it("bounds Mermaid text cache by entry count and estimated UTF-16 bytes", () => 
 });
 
 it("disposes the Shiki highlighter and recreates it after memory flush", async () => {
-  const { getHighlighter, releaseHighlighter } =
+  const { getHighlighter, releaseHighlighter, highlightCode } =
     await import("../src/doc/highlight");
   const theme = "devbar-tomorrow-dark";
   const first = await getHighlighter();
+  await highlightCode("{}", "json", "dark");
   expect(first.getLoadedLanguages()).toContain("json");
   expect(first.getLoadedThemes()).toContain(theme);
   await releaseHighlighter();

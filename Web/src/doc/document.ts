@@ -3,13 +3,13 @@ import { installReadOnlyScrollbars } from "../styles/readonly-scroll";
 import { createMarkdownPreview } from "./preview";
 import type { MarkdownPreview, PreviewBlock } from "./preview";
 import { fitMermaidElements, renderMermaidElements } from "./mermaid";
-import type { Theme } from "./highlight";
+import { highlightCode, type Theme } from "./highlight";
 import type { DocMode } from "./mode";
 const revisions = new WeakMap<HTMLElement, number>();
 const previews = new WeakMap<Document, MarkdownPreview>();
 type BlockState = PreviewBlock & {
   nodes: Node[];
-  hasDiagram: boolean;
+  decorations?: HTMLElement[];
   missing?: HTMLElement[];
   retryAt?: number;
 };
@@ -24,6 +24,8 @@ type RenderOptions = {
   theme: Theme;
   mode: DocMode;
   documentId?: string | null;
+  onMounted?: () => Promise<void>;
+  isActive?: () => boolean;
   loadImage?: (address: string) => Promise<string | undefined>;
 };
 function blockNodes(doc: Document, html: string): Node[] {
@@ -68,33 +70,75 @@ async function loadLocalImages(
     block.retryAt = block.retryAt === undefined ? 0 : performance.now() + 2000;
   }
 }
-async function buildBlock(
+function buildBlock(
   root: HTMLElement,
   block: PreviewBlock,
   options: RenderOptions,
-  isCurrent: () => boolean,
-): Promise<BlockState | null> {
+): BlockState {
   const doc = root.ownerDocument;
   const host = doc.createElement("div");
   host.append(...blockNodes(doc, block.html));
-  const hasDiagram = !!host.querySelector(".mmd[data-src]");
-  if (hasDiagram) {
-    await renderMermaidElements(host, options.theme, () => !isCurrent());
-    if (!isCurrent()) return null;
-  }
-  const result: BlockState = {
-    ...block,
-    hasDiagram,
-    nodes: Array.from(host.childNodes),
-  };
-  if (options.loadImage && host.querySelector("[data-image-address]")) {
+  const result: BlockState = { ...block, nodes: Array.from(host.childNodes) };
+  const selector = "pre.code.plain[data-lang], .mmd[data-src]";
+  if (host.querySelector(selector))
+    result.decorations = Array.from(
+      host.querySelectorAll<HTMLElement>(selector),
+    );
+  if (options.loadImage && host.querySelector("[data-image-address]"))
     result.missing = Array.from(
       host.querySelectorAll<HTMLElement>("[data-image-address]"),
     );
-    await loadLocalImages(result, options.loadImage, isCurrent);
-    if (!isCurrent()) return null;
-  }
   return result;
+}
+
+// An edit can retain a block while its first render is still in flight.
+// Keep unfinished work on the block so the next revision can resume it.
+async function hydrate(
+  root: HTMLElement,
+  blocks: BlockState[],
+  options: RenderOptions,
+  isCurrent: () => boolean,
+) {
+  let slice = performance.now();
+  let diagrams = false;
+  for (const block of blocks) {
+    if (!isCurrent()) return;
+    const queue = block.decorations;
+    while (queue?.length) {
+      if (performance.now() - slice >= 12) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        slice = performance.now();
+      }
+      if (!isCurrent()) return;
+      const element = queue[0];
+      if (element.matches("pre")) {
+        const html = await highlightCode(
+          element.querySelector("code")?.textContent ?? "",
+          element.dataset.lang ?? "",
+          options.theme,
+        );
+        if (!isCurrent()) return;
+        const nodes = blockNodes(root.ownerDocument, html);
+        const index = block.nodes.indexOf(element);
+        element.replaceWith(...nodes);
+        if (index !== -1) block.nodes.splice(index, 1, ...nodes);
+      } else {
+        await renderMermaidElements(root, options.theme, () => !isCurrent(), [
+          element,
+        ]);
+        if (!isCurrent()) return;
+        diagrams = true;
+      }
+      queue.shift();
+    }
+    if (
+      options.loadImage &&
+      block.missing &&
+      (block.retryAt ?? 0) <= performance.now()
+    )
+      await loadLocalImages(block, options.loadImage, isCurrent);
+  }
+  if (diagrams && isCurrent()) fitMermaidElements(root);
 }
 async function renderIncremental(
   root: HTMLElement,
@@ -103,7 +147,8 @@ async function renderIncremental(
   preview: MarkdownPreview,
   revision: number,
 ): Promise<void> {
-  const isCurrent = () => revisions.get(root) === revision;
+  const isCurrent = () =>
+    revisions.get(root) === revision && options.isActive?.() !== false;
   const previous = rootStates.get(root);
   const validPrevious =
     previous &&
@@ -155,9 +200,7 @@ async function renderIncremental(
       newMiddle.push(oldBlocks[match]);
       continue;
     }
-    const block = await buildBlock(root, blocks[index], options, isCurrent);
-    if (!block || !isCurrent()) return;
-    newMiddle.push(block);
+    newMiddle.push(buildBlock(root, blocks[index], options));
   }
   if (!isCurrent()) return;
   if (replacingAll) {
@@ -200,18 +243,8 @@ async function renderIncremental(
     documentId: options.documentId,
     blocks: nextBlocks,
   });
-  // The preview ResizeObserver handles width changes. Ordinary prose edits
-  // should not force style and layout reads for every retained SVG.
-  if (newMiddle.some((block) => block.hasDiagram && !retained.has(block)))
-    fitMermaidElements(root);
-  if (options.loadImage && !replacingAll) {
-    for (let i = 0; i < nextBlocks.length && isCurrent(); i++) {
-      const block = nextBlocks[i];
-      if (!block.missing || (block.retryAt ?? 0) > performance.now()) continue;
-      if (i >= prefix && i <= newEnd && !retained.has(block)) continue;
-      await loadLocalImages(block, options.loadImage, isCurrent);
-    }
-  }
+  await options.onMounted?.();
+  if (isCurrent()) await hydrate(root, nextBlocks, options, isCurrent);
 }
 /** Web-only entry point. Mode/lock state and clipboard actions belong to the host. */
 export async function renderDocument(
@@ -222,7 +255,8 @@ export async function renderDocument(
   installReadOnlyScrollbars(root.ownerDocument);
   const revision = (revisions.get(root) ?? 0) + 1;
   revisions.set(root, revision);
-  const isCurrent = () => revisions.get(root) === revision;
+  const isCurrent = () =>
+    revisions.get(root) === revision && options.isActive?.() !== false;
   if (options.mode === "markdown") {
     let preview = previews.get(root.ownerDocument);
     if (!preview) {

@@ -111,8 +111,9 @@ export async function highlightCode(
   const key = JSON.stringify([theme, lang, text]);
   const cached = codeCache.get(key);
   if (cached !== undefined) return cached;
-  const owner = getHighlighter();
+  let owner: typeof highlighter;
   try {
+    owner = getHighlighter();
     await ensureLanguage(lang as Language, owner);
     const renderer = await owner;
     if (owner !== highlighter) return plain();
