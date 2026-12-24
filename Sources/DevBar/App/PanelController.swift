@@ -189,7 +189,7 @@ final class PanelController {
         if self.panel.isVisible, self.model.autoImport,
           self.model.page == .json || self.model.page == .qr
         {
-          self.webHost.showScreen(self.model.page.rawValue)
+          self.webHost.refreshClipboardImport()
         }
       }
     }

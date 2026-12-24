@@ -20,7 +20,8 @@ import "./styles/contrast.css";
 import "./theme/tokens.css";
 
 type Page = "json" | "qr" | "doc";
-let current: Page = "json";
+let current: Page | undefined;
+let generation: unknown;
 let transitions: Promise<void> = Promise.resolve();
 let autoImport = false;
 const pages = new Map<Page, PageShell>();
@@ -37,6 +38,8 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 const bridge = {
   async receive(raw: string): Promise<JSONValue> {
     const { type, payload } = decodeEnvelope(raw);
+    if (payload.generation !== undefined && generation !== payload.generation)
+      return {};
     switch (type) {
       case "theme.set":
         document.documentElement.dataset.theme =
@@ -63,7 +66,9 @@ const bridge = {
         transitions = transitions
           .catch(() => {})
           .then(async () => {
+            if (!current) return;
             await save();
+            current = undefined;
             for (const shell of pages.values()) shell.root.hidden = true;
             json.releaseMemory();
             qr.releaseMemory();
@@ -117,6 +122,7 @@ const bridge = {
           savedText: "",
           display: payload.display === "split" ? "split" : "preview",
         });
+        scheduleSave("doc");
         break;
       case "doc.exportImage":
         await transitions.catch(() => {});
@@ -148,7 +154,7 @@ const bridge = {
             ? payload.modeLocked
             : undefined,
         );
-        scheduleSave();
+        scheduleSave("doc");
         break;
       }
       case "doc.display":
@@ -160,20 +166,26 @@ const bridge = {
               : "source",
         );
         break;
-      case "state.flush":
-        await transitions.catch(() => {});
-        await save();
-        return { ok: true };
+      case "screen.autoImport":
+        if (current) await autoImportIfEmpty(current);
+        break;
       case "memory.flush":
         transitions = transitions
           .catch(() => {})
           .then(async () => {
-            await save();
+            await save(true);
+            current = undefined;
             json.releaseMemory();
             qr.releaseMemory();
             await doc.releaseMemory();
           });
         await transitions;
+        return { ok: true };
+      case "state.flush":
+        // Native owns disposal after checking visibility again. No destructive
+        // work may run here after an asynchronous save races a reopen.
+        await transitions.catch(() => {});
+        await save(true);
         return { ok: true };
     }
     return {};
@@ -189,6 +201,7 @@ const bridge = {
   },
   docRename(name: string, id: string | null) {
     doc.rename(name, id);
+    scheduleSave("doc");
   },
   docAssets(text: string) {
     return doc.assetReferences(text);
@@ -212,6 +225,7 @@ const bridge = {
     original?: string | null,
   ) {
     doc.markSaved(text, fileName, documentId, original);
+    scheduleSave("doc");
     return { ok: true };
   },
 };
@@ -226,36 +240,49 @@ if (typeof document !== "undefined") {
 async function start(): Promise<void> {
   const entryModuleStart = performance.now();
   let pageShellCreated = 0;
-  let stateLoad = 0;
   installReadOnlyScrollbars(document);
-  for (const [page, id] of [
-    ["json", "tools"],
-    ["qr", "qr"],
-    ["doc", "doc"],
-  ] as const) {
+  const initial = await post("app.bootstrap");
+  generation = initial.generation;
+  applyConfig(initial);
+  const order: Page[] = ["json", "qr", "doc"];
+  const target = order.find((page) => page === initial.targetPage);
+  if (target) order.unshift(...order.splice(order.indexOf(target), 1));
+  const startLoad = performance.now();
+  const states = new Map(
+    order.map((screen) => [screen, post("state.load", { screen })]),
+  );
+  const loadDuration = Promise.all(states.values()).then(
+    () => performance.now() - startLoad,
+  );
+  for (const page of order) {
+    const id = page === "json" ? "tools" : page;
     const root = document.getElementById(id);
     if (!root) throw new Error(`missing ${id}`);
     const startShell = performance.now();
     const shell = new PageShell(root, page);
-    shell.onStateChange = scheduleSave;
+    root.hidden = true;
     if (page === "json") json = new JsonPage(shell);
     if (page === "qr") qr = new QRPage(shell);
     if (page === "doc") doc = new DocPage(shell);
     pages.set(page, shell);
     pageShellCreated += performance.now() - startShell;
-    const startLoad = performance.now();
-    const reply = await post("state.load", { screen: page });
-    stateLoad += performance.now() - startLoad;
+    const reply = (await states.get(page))!;
+    if (
+      page === "doc" &&
+      (initial.previewPending === true || reply.previewPending === true)
+    )
+      doc.setPreviewPending(true);
     if (reply.state && typeof reply.state === "object")
       if (page === "json")
         await json.restore(reply.state as Partial<PageState>);
       else if (page === "qr")
         await qr.restore(reply.state as Partial<PageState>);
       else {
-        if (reply.previewPending === true) doc.setPreviewPending(true);
         await doc.restore(reply.state as Partial<PageState>);
       }
+    shell.onStateChange = () => scheduleSave(page);
   }
+  const stateLoad = await loadDuration;
   window.__devbar = bridge;
   const reply = await post("app.ready", {
     version: "1",
@@ -265,6 +292,12 @@ async function start(): Promise<void> {
     pageShellCreated,
     stateLoad,
   });
+  applyConfig(reply);
+  doc.setPreviewPending(reply.previewPending === true);
+}
+function applyConfig(reply: Record<string, unknown>) {
+  document.documentElement.dataset.size =
+    reply.panelSize === "large" ? "large" : "normal";
   document.documentElement.dataset.theme =
     reply.theme === "dark" ? "dark" : "light";
   if (reply.settings && typeof reply.settings === "object") {
@@ -273,7 +306,8 @@ async function start(): Promise<void> {
   }
 }
 async function show(page: Page): Promise<void> {
-  if (current !== page) {
+  if (current === page) return;
+  if (current) {
     await save();
     if (current === "json") json.releaseMemory();
     if (current === "qr") qr.releaseMemory();
@@ -286,6 +320,10 @@ async function show(page: Page): Promise<void> {
   if (page === "json") await json.refresh();
   if (page === "qr") await qr.refresh();
   shell.view.focus();
+  await autoImportIfEmpty(page);
+}
+async function autoImportIfEmpty(page: Page) {
+  const shell = pages.get(page)!;
   if (autoImport && shell.text === "" && page !== "doc") {
     const revision = shell.revision;
     const generation = importGenerations.get(page);
@@ -331,30 +369,41 @@ async function importText(
   shell.fileName = fileName;
   shell.updateInfo();
   if (page === "json") await json.analyze();
-  scheduleSave();
+  scheduleSave(page);
 }
-function scheduleSave(): void {
+const dirty = new Map<Page, number>();
+let revision = 0;
+let saving = Promise.resolve();
+function scheduleSave(page: Page): void {
+  dirty.set(page, ++revision);
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     void save().catch(() => post("ui.toast", { text: strings.saveFailed }));
   }, 1000);
 }
-async function save(): Promise<void> {
-  for (const [screen, shell] of pages)
-    if (
-      (
-        await post("state.save", {
-          screen,
-          state: (screen === "json"
+function save(force = false): Promise<void> {
+  saving = saving
+    .catch(() => {})
+    .then(async () => {
+      for (const [screen, shell] of pages) {
+        const version = dirty.get(screen);
+        if (!force && version === undefined) continue;
+        const state =
+          screen === "json"
             ? json.state()
             : screen === "doc"
               ? doc.state()
-              : shell.state()) as unknown as JSONValue,
-        })
-      ).ok === false
-    )
-      throw new Error("state save failed");
+              : shell.state();
+        const reply = await post("state.save", {
+          screen,
+          state: state as unknown as JSONValue,
+        });
+        if (reply.ok === false) throw new Error("state save failed");
+        if (dirty.get(screen) === version) dirty.delete(screen);
+      }
+    });
+  return saving;
 }
 export function activePage(): string {
-  return current;
+  return current ?? "";
 }

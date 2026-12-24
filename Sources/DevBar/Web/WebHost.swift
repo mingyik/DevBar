@@ -39,7 +39,13 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   private let logger = Logger(subsystem: "local.devbar.app", category: "web")
   private var ready = false
   private var readyWaiters: [UUID: (CheckedContinuation<Bool, Never>, Task<Void, Never>)] = [:]
-  private var pending: [String] = []
+  private var pending: [BridgeEnvelope] = []
+  private var targetPage: String?
+  private var panelSize = "normal"
+  private var visibilityRevision = 0
+  private var latestState: [String: BridgeEnvelope] = [:]
+  private var previewPending = false
+  private var loadID = 0
   private var deliveryTask: Task<Void, Never>?
   private var memorySource: DispatchSourceMemoryPressure?
   private var hiddenFlushTask: Task<Void, Never>?
@@ -101,6 +107,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
 
   func setPanelVisible(_ visible: Bool) {
     guard panelVisible != visible else { return }
+    visibilityRevision += 1
     panelVisible = visible
     hiddenFlushTask?.cancel()
     hiddenFlushTask = nil
@@ -178,14 +185,12 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     return true
   }
 
-  private var deferredPreviewPending: Bool?
-
   func setDocumentPreviewPending(_ pending: Bool) {
-    guard ready else {
-      deferredPreviewPending = pending
-      return
-    }
-    send(type: "doc.previewPending", payload: ["pending": .bool(pending)])
+    if pending { loadID += 1 }
+    previewPending = pending
+    send(
+      type: "doc.previewPending",
+      payload: ["pending": .bool(pending), "loadID": .number(Double(loadID))])
   }
 
   func toggleDocumentMode() { send(type: "doc.toggleMode", payload: [:]) }
@@ -294,13 +299,22 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       in: nil, contentWorld: .page)
   }
 
-  func hideScreen() { send(type: "screen.hide", payload: [:]) }
+  func refreshClipboardImport() {
+    if ready && autoImport { send(type: "screen.autoImport", payload: [:]) }
+  }
+
+  func hideScreen() {
+    targetPage = nil
+    send(type: "screen.hide", payload: [:])
+  }
 
   func showScreen(_ screen: String) {
+    targetPage = screen
     send(type: "screen.show", payload: ["page": .string(screen)])
   }
 
   func syncAppearance(panelSize: String, autoImport: Bool = false) {
+    self.panelSize = panelSize
     self.autoImport = autoImport
     send(
       type: "theme.set", payload: ["theme": .string(theme.effective == .dark ? "dark" : "light")])
@@ -323,7 +337,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
   ) async -> (Any?, String?) {
-    guard let raw = message.body as? String, let envelope = BridgeEnvelope.decode(raw) else {
+    guard message.webView === webView, let raw = message.body as? String,
+      let envelope = BridgeEnvelope.decode(raw)
+    else {
       return (nil, "bad envelope")
     }
     if envelope.type == "doc.remoteImage" {
@@ -351,6 +367,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard webView === self.webView, !webViewReleased else { return }
     logger.error("webContentTerminated")
     rebuild()
   }
@@ -384,6 +401,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   }
 
   private func rebuild() {
+    latestState.removeAll()
     createdAt = CACurrentMediaTime()
     deliveryTask?.cancel()
     deliveryTask = nil
@@ -438,6 +456,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   private func handle(_ envelope: BridgeEnvelope) async -> String {
     let payload = envelope.payload
     switch envelope.type {
+    case "app.bootstrap": return readyPayload()
     case "app.ready":
       for key in ["documentStart", "entryModuleStart", "pageShellCreated", "stateLoad"] {
         if case .number(let time) = payload[key] { trace("\(key) webMs=\(time)") }
@@ -617,7 +636,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       trace("stateLoadStart")
       let screen = payload["screen"]?.stringValue ?? ""
       if let saved = await store.load(screen: screen) {
-        if screen == "doc", deferredPreviewPending == true {
+        if screen == "doc", previewPending {
           return #"{"previewPending":true,"state":"# + saved + "}"
         }
         return #"{"state":"# + saved + "}"
@@ -685,40 +704,57 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   private func readyPayload() -> String {
     let themeName = theme.effective == .dark ? "dark" : "light"
     let mode = theme.mode.rawValue
-    return """
-      {"theme":"\(themeName)","mode":"\(mode)","panelSize":"normal","settings":{"autoImport":\(autoImport)}}
-      """
+    return BridgeJSON.object([
+      "generation": .number(Double(generation)), "theme": .string(themeName), "mode": .string(mode),
+      "panelSize": .string(panelSize), "targetPage": targetPage.map(BridgeJSON.string) ?? .null,
+      "previewPending": .bool(previewPending), "loadID": .number(Double(loadID)),
+      "settings": .object(["autoImport": .bool(autoImport)]),
+    ]).canonical()
   }
 
   private func send(type: String, payload: [String: BridgeJSON]) {
-    let envelope = BridgeEnvelope(v: 1, id: UUID().uuidString, type: type, payload: payload)
-      .encoded()
+    var message = BridgeEnvelope(v: 1, id: UUID().uuidString, type: type, payload: payload)
+    let key: String?
+    switch type {
+    case "screen.hide", "screen.show": key = "screen"
+    case "theme.set", "panel.size", "settings.set", "doc.previewPending": key = type
+    default: key = nil
+    }
+    if type == "doc.import" { message.payload["loadID"] = .number(Double(loadID)) }
     guard ready else {
-      pending.append(envelope)
+      if key == nil { pending.append(message) }
       return
     }
-    deliver(envelope)
+    if let key {
+      if let old = latestState[key], old.type == type, old.payload == payload { return }
+      latestState[key] = message
+    }
+    deliver(message, key: key)
   }
 
   private func flushPending() {
-    // Apply the latest loading state before screen.show can render the previous file.
-    if let loading = deferredPreviewPending {
-      deferredPreviewPending = nil
-      setDocumentPreviewPending(loading)
-    }
+    // Bootstrap may have changed during restore. Replay only the current screen.
+    if let targetPage { showScreen(targetPage) }
     let queued = pending
     pending.removeAll()
-    for envelope in queued {
-      deliver(envelope)
-    }
+    for message in queued { deliver(message, key: nil) }
   }
 
-  private func deliver(_ envelope: String) {
+  private func deliver(_ message: BridgeEnvelope, key: String?) {
+    let epoch = generation
+    var tagged = message
+    tagged.payload["generation"] = .number(Double(epoch))
+    let envelope = tagged.encoded()
     let previous = deliveryTask
     let currentWebView = webView
     deliveryTask = Task { [weak self] in
       await previous?.value
       guard let self, self.webView === currentWebView, !Task.isCancelled else { return }
+      guard self.generation == epoch else { return }
+      if let key, self.latestState[key]?.id != message.id { return }
+      if message.type == "doc.import", message.payload["loadID"] != .number(Double(self.loadID)) {
+        return
+      }
       do {
         _ = try await currentWebView.callAsyncJavaScript(
           "return await window.__devbar.receive(env)",
@@ -764,14 +800,17 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
 
   func flushHiddenMemory() async {
     guard !panelVisible, !memoryFlushInProgress, !webViewReleased else { return }
+    let revision = visibilityRevision
+    let epoch = generation
     memoryFlushInProgress = true
     defer { memoryFlushInProgress = false }
     logger.notice("memoryFlush")
     if ready {
       let envelope = BridgeEnvelope(
-        v: 1, id: UUID().uuidString, type: "memory.flush", payload: [:]
+        v: 1, id: UUID().uuidString, type: "state.flush", payload: [:]
       ).encoded()
       let replied = await requestMemoryFlush(envelope)
+      guard revision == visibilityRevision, epoch == generation, !panelVisible else { return }
       logger.notice("memoryFlushReply=\(replied, privacy: .public)")
       guard replied else {
         logger.error("memoryFlushReply=false")
@@ -808,7 +847,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         try? await Task.sleep(for: .seconds(1))
         if gate.claim() {
           request.cancel()
-          view.stopLoading()
+          // Saving may still complete after a reopen. Never stop the live navigation.
           continuation.resume(returning: false)
         }
       }
@@ -817,6 +856,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
 
   private func releaseHiddenWebView() {
     guard !panelVisible else { return }
+    deliveryTask?.cancel()
+    latestState.removeAll()
     let old = webView
     old.stopLoading()
     old.navigationDelegate = nil
