@@ -5,6 +5,7 @@ import WebKit
 @MainActor final class PreviewPDF: NSObject {
   private enum PrintError: Error { case noWindow, failed }
 
+  private static let paperSize = CGSize(width: 595, height: 842)
   private var printContinuation: CheckedContinuation<Bool, Never>?
 
   static let printCSS = """
@@ -48,7 +49,7 @@ import WebKit
     let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).pdf")
     defer { try? FileManager.default.removeItem(at: file) }
     let info = NSPrintInfo(dictionary: [:])
-    info.paperSize = NSSize(width: 595, height: 842)
+    info.paperSize = Self.paperSize
     info.topMargin = 22
     info.bottomMargin = 22
     info.leftMargin = 28
@@ -69,15 +70,12 @@ import WebKit
         didRun: #selector(printDidRun(_:success:contextInfo:)), contextInfo: nil)
     }
     guard succeeded else { throw PrintError.failed }
-    guard let background, background.count == 4, background[3] == 255 else {
-      return try Data(contentsOf: file)
-    }
-    return try Self.fillPrintedPageBackground(file, rgb: background)
+    return try Self.finishPrintedPages(file, background: background)
   }
 
-  /// WebKit leaves the area after the final fragment transparent. Add paper
-  /// color underneath the vector PDF so even the last page reaches all edges.
-  private static func fillPrintedPageBackground(_ file: URL, rgb: [Double]) throws -> Data {
+  /// The print system can substitute fractional A4 bounds. Write the requested
+  /// media box explicitly and keep the original vector content centered.
+  private static func finishPrintedPages(_ file: URL, background: [Double]?) throws -> Data {
     let data = NSMutableData()
     guard let source = CGPDFDocument(file as CFURL), source.numberOfPages > 0,
       let consumer = CGDataConsumer(data: data as CFMutableData),
@@ -85,11 +83,15 @@ import WebKit
     else { throw PrintError.failed }
     for index in 1...source.numberOfPages {
       guard let page = source.page(at: index) else { throw PrintError.failed }
-      var bounds = page.getBoxRect(.mediaBox)
+      var bounds = CGRect(origin: .zero, size: paperSize)
       let box = Data(bytes: &bounds, count: MemoryLayout<CGRect>.size)
       output.beginPDFPage([kCGPDFContextMediaBox: box] as CFDictionary)
-      output.setFillColor(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
-      output.fill(bounds)
+      if let rgb = background, rgb.count == 4, rgb[3] == 255 {
+        output.setFillColor(red: rgb[0] / 255, green: rgb[1] / 255, blue: rgb[2] / 255, alpha: 1)
+        output.fill(bounds)
+      }
+      output.concatenate(
+        page.getDrawingTransform(.mediaBox, rect: bounds, rotate: 0, preserveAspectRatio: true))
       output.drawPDFPage(page)
       output.endPDFPage()
     }
