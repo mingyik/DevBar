@@ -197,7 +197,7 @@ it("adapts note tone, compact padding and text contrast between themes", () => {
   expect(dark).toContain('fill="dark-warm" fill-opacity="0.17"');
   expect(dark).toContain('stroke="dark-gold" stroke-opacity="0.76"');
   expect(dark).toContain('fill="dark-text"');
-  expect(dark).toContain('stroke-dasharray="3 4" stroke-opacity="0.38"');
+  expect(dark).toContain('stroke-dasharray="3 4" stroke-opacity="0.46"');
 });
 it("returns null for unsupported message syntax", () => {
   const data = sampleData();
@@ -427,3 +427,74 @@ it("only restyles dark native rect partitions, leaving actor and activation fill
   expect(queried).not.toContain("rect");
   expect(queried).not.toContain("rect.actor");
 });
+
+it("keeps nested frame edges solid and only dashes interior horizontal separators", () => {
+  function frame(top: number, bottom: number) {
+    const parentElement = {};
+    return [
+      [top, top],
+      [top, bottom],
+      [bottom, bottom],
+      [(top + bottom) / 2, (top + bottom) / 2],
+    ].map(([y1, y2]) => ({
+      parentElement,
+      style: {} as CSSStyleDeclaration,
+      getAttribute: (key: string) => String(key === "y1" ? y1 : y2),
+    }));
+  }
+  const lines = [...frame(0, 100), ...frame(20, 40)];
+  const root = {
+    querySelectorAll: (key: string) => (key === "line.loopLine" ? lines : []),
+  };
+  styleNativeSequence(root as unknown as SVGSVGElement, "dark", colors);
+  expect(lines.map((l) => l.style.strokeDasharray)).toEqual([
+    "none",
+    "none",
+    "none",
+    "4 4",
+    "none",
+    "none",
+    "none",
+    "4 4",
+  ]);
+  expect(lines.every((l) => l.style.strokeWidth === "1")).toBe(true);
+});
+
+it.each(["light", "dark"] as const)(
+  "matches native and compact %s line and actor weights",
+  (theme) => {
+    const line = { style: {} },
+      actor = { style: {} },
+      arrow = { style: {} };
+    const root = {
+      querySelectorAll(key: string) {
+        if (key === ".actor-line") return [line];
+        if (key === "text.actor") return [actor];
+        if (key.includes(".messageLine0")) return [arrow];
+        return [];
+      },
+    };
+    styleNativeSequence(root as unknown as SVGSVGElement, theme, colors);
+    const opacity = theme === "dark" ? "0.46" : "0.5";
+    expect(line.style).toMatchObject({
+      strokeWidth: "1.1",
+      strokeOpacity: opacity,
+      strokeDasharray: "3 4",
+    });
+    expect(arrow.style).toMatchObject({ strokeWidth: "1.35" });
+    expect(actor.style).toMatchObject({ fontWeight: "500" });
+    const svg = renderSequenceDiagram(sampleData(), {
+      theme,
+      themeVariables: colors,
+      fontFamily: colors.fontFamily,
+      fontSize: 16,
+      measureText: measure,
+    });
+    expect(svg).toContain(
+      `stroke-width="1.1" stroke-dasharray="3 4" stroke-opacity="${opacity}"`,
+    );
+    expect(svg).toContain('stroke-width="1.35"');
+    expect(svg).toMatch(/class="actorText"[^>]+font-weight="500"/);
+    expect(svg).not.toMatch(/class="messageText"[^>]+font-weight/);
+  },
+);

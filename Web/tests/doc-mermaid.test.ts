@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   fittedDiagramWidth,
+  styleFlowLabels,
   diagramLayout,
   mermaidOptions,
   pngDimensions,
@@ -150,3 +151,39 @@ it("spends side padding before shrinking diagram text", () => {
   expect(diagramLayout(600, 590, 16)).toEqual({ display: 590, gutter: 8 });
   expect(diagramLayout(600, 320, 16)).toEqual({ display: 528, gutter: 8 });
 });
+
+it.each(["light", "dark"] as const)(
+  "pads only %s flowchart edge labels",
+  (theme) => {
+    const attrs: Record<string, string> = {
+      x: "-10",
+      y: "-1",
+      width: "20",
+      height: "22",
+    };
+    const rect = {
+      getAttribute: (key: string) => attrs[key],
+      setAttribute: (key: string, value: string) => {
+        attrs[key] = value;
+      },
+      style: {
+        setProperty: (key: string, value: string) => {
+          attrs[key] = value;
+        },
+      },
+    };
+    const root = {
+      querySelectorAll: (selector: string) =>
+        selector === ".edgeLabel rect.background" ? [rect] : [],
+    };
+    styleFlowLabels(root as unknown as SVGSVGElement, theme);
+    expect(attrs).toMatchObject({
+      x: "-13",
+      y: "-2",
+      width: "26",
+      height: "24",
+      rx: "3",
+      opacity: theme === "dark" ? "0.84" : "0.9",
+    });
+  },
+);

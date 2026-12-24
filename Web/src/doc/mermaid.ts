@@ -184,10 +184,31 @@ function correctKnownContrast(
   }
   return template.innerHTML;
 }
+export function styleFlowLabels(root: SVGSVGElement, theme: Theme) {
+  for (const rect of Array.from(
+    root.querySelectorAll<SVGRectElement>(".edgeLabel rect.background"),
+  )) {
+    const width = Number(rect.getAttribute("width")),
+      height = Number(rect.getAttribute("height"));
+    if (!(width > 0 && height > 0)) continue;
+    rect.setAttribute("x", String(Number(rect.getAttribute("x")) - 3));
+    rect.setAttribute("y", String(Number(rect.getAttribute("y")) - 1));
+    rect.setAttribute("width", String(width + 6));
+    rect.setAttribute("height", String(height + 2));
+    rect.setAttribute("rx", "3");
+    rect.style.setProperty(
+      "opacity",
+      theme === "dark" ? "0.84" : "0.9",
+      "important",
+    );
+  }
+}
+
 export function normalizeSvg(
   svg: string,
   sequence?: { theme: Theme; variables: Record<string, unknown> },
   initial = false,
+  theme?: Theme,
 ): string {
   const template = document.createElement("template");
   template.innerHTML = svg;
@@ -216,6 +237,12 @@ export function normalizeSvg(
     box[3] += 20;
     root.setAttribute("viewBox", box.join(" "));
   }
+  if (
+    initial &&
+    theme &&
+    root.getAttribute("aria-roledescription")?.startsWith("flowchart")
+  )
+    styleFlowLabels(root, theme);
   if (sequence) styleNativeSequence(root, sequence.theme, sequence.variables);
   root.style.removeProperty("max-width");
   root.style.removeProperty("width");
@@ -276,6 +303,7 @@ async function generate(source: string, theme: Theme): Promise<string> {
       ? { theme, variables: m.mermaidAPI.getConfig().themeVariables ?? {} }
       : undefined,
     true,
+    theme,
   );
   const contrastKind = textContrastKind(source, theme);
   if (contrastKind)

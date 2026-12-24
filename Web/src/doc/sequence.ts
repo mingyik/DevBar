@@ -699,6 +699,85 @@ function stylePartitions(
   }
 }
 
+const lifelineOpacity = { dark: "0.46", light: "0.5" };
+const messageWidth = "1.35";
+
+function styleFrames(root: SVGSVGElement, colors: Colors) {
+  // Mermaid puts the four sides and all separators in the same group.
+  // Limit geometry checks to siblings so nested frames keep their own borders.
+  const groups = new Map<Element, SVGLineElement[]>();
+  for (const line of Array.from(
+    root.querySelectorAll<SVGLineElement>("line.loopLine"),
+  )) {
+    const group = line.parentElement;
+    if (!group) continue;
+    const lines = groups.get(group) ?? [];
+    lines.push(line);
+    groups.set(group, lines);
+  }
+  for (const lines of groups.values()) {
+    const ys = lines.flatMap((line) => [
+      Number(line.getAttribute("y1")),
+      Number(line.getAttribute("y2")),
+    ]);
+    const top = Math.min(...ys),
+      bottom = Math.max(...ys);
+    for (const line of lines) {
+      const y = Number(line.getAttribute("y1"));
+      const divider =
+        y === Number(line.getAttribute("y2")) && y > top && y < bottom;
+      line.style.strokeWidth = "1";
+      line.style.strokeDasharray = divider ? "4 4" : "none";
+      line.style.strokeOpacity = divider ? "0.55" : "0.6";
+    }
+  }
+  for (const box of Array.from(
+    root.querySelectorAll<SVGElement>(".labelBox"),
+  )) {
+    box.style.setProperty("fill", colors.labelBkg, "important");
+    box.style.strokeWidth = "1";
+    box.style.strokeOpacity = "0.75";
+  }
+}
+
+function styleNativeMessages(root: SVGSVGElement, base: string) {
+  const partitions = Array.from(
+    root.querySelectorAll<SVGRectElement>("rect.rect"),
+  ).reverse();
+  for (const text of Array.from(
+    root.querySelectorAll<SVGTextElement>("text.messageText, text.loopText"),
+  )) {
+    // Paint a small knockout behind glyphs where dashed lifelines cross them.
+    const x = Number(text.getAttribute("x")),
+      y = Number(text.getAttribute("y"));
+    const group = partitions.find((r) => {
+      const left = Number(r.getAttribute("x")),
+        top = Number(r.getAttribute("y"));
+      return (
+        x >= left &&
+        x <= left + Number(r.getAttribute("width")) &&
+        y >= top &&
+        y <= top + Number(r.getAttribute("height"))
+      );
+    });
+    text.style.paintOrder = "stroke fill";
+    text.style.stroke =
+      group?.style.fill || group?.getAttribute("fill") || base;
+    text.style.strokeWidth = "2";
+    text.style.strokeLinejoin = "round";
+  }
+  for (const line of Array.from(
+    root.querySelectorAll<SVGElement>(".messageLine0, .messageLine1"),
+  )) {
+    line.style.strokeWidth = messageWidth;
+  }
+  for (const actor of Array.from(
+    root.querySelectorAll<SVGElement>("text.actor"),
+  )) {
+    actor.style.fontWeight = "500";
+  }
+}
+
 export function styleNativeSequence(
   root: SVGSVGElement,
   theme: "dark" | "light",
@@ -706,17 +785,16 @@ export function styleNativeSequence(
 ) {
   const colors = readColors(variables, theme);
   const tone = NOTE_TONES[theme];
-  if (theme === "dark")
-    stylePartitions(
-      root,
-      colors,
-      readColor(variables, "background", "actorBkg"),
-    );
+  const base = readColor(variables, "background", "actorBkg");
+  if (theme === "dark") stylePartitions(root, colors, base);
+  styleFrames(root, colors);
+  styleNativeMessages(root, base);
   for (const line of Array.from(
     root.querySelectorAll<SVGElement>(".actor-line"),
   )) {
     line.style.strokeDasharray = "3 4";
-    line.style.strokeOpacity = "0.38";
+    line.style.strokeOpacity = lifelineOpacity[theme];
+    line.style.strokeWidth = "1.1";
   }
   for (const rect of Array.from(
     root.querySelectorAll<SVGElement>("rect.note"),
@@ -750,7 +828,7 @@ function textElement(
       (line, index) =>
         `<text class="${className}" x="${formatNumber(x)}" y="${formatNumber(
           top + index * lineHeight + baseline,
-        )}" text-anchor="${anchor}" fill="${fill}">${escapeXml(line)}</text>`,
+        )}" text-anchor="${anchor}" fill="${fill}"${className === "actorText" ? ' font-weight="500"' : ""}>${escapeXml(line)}</text>`,
     )
     .join("");
 }
@@ -904,7 +982,7 @@ export function renderSequenceDiagram(
               column + SELF_LOOP_WIDTH,
             )} ${formatNumber(loopBottom)} L ${formatNumber(column)} ${formatNumber(
               loopBottom,
-            )}" fill="none" stroke="${colors.signal}" stroke-width="1"${
+            )}" fill="none" stroke="${colors.signal}" stroke-width="${messageWidth}"${
               node.dotted ? ' stroke-dasharray="4 4"' : ""
             }/>`,
             arrowHead(column, loopBottom, -1, node.arrow, colors.signal),
@@ -940,7 +1018,7 @@ export function renderSequenceDiagram(
               fromX,
             )} ${formatNumber(arrowY)} L ${formatNumber(endX)} ${formatNumber(
               arrowY,
-            )}" fill="none" stroke="${colors.signal}" stroke-width="1"${
+            )}" fill="none" stroke="${colors.signal}" stroke-width="${messageWidth}"${
               node.dotted ? ' stroke-dasharray="4 4"' : ""
             }/>`,
             arrowHead(toX, arrowY, direction, node.arrow, colors.signal),
@@ -995,7 +1073,7 @@ export function renderSequenceDiagram(
                 node.right,
               )} ${formatNumber(cursor)}" fill="none" stroke="${
                 colors.line
-              }" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.45"/>`,
+              }" stroke-width="1" stroke-dasharray="4 4" stroke-opacity="0.55"/>`,
             );
           }
           const headerHeight =
@@ -1039,7 +1117,7 @@ export function renderSequenceDiagram(
             frameTop,
           )}" width="${formatNumber(node.right - node.left)}" height="${formatNumber(
             frameBottom - frameTop,
-          )}" rx="2" fill="none" stroke="${colors.line}" stroke-width="1" stroke-opacity="0.5"/>`,
+          )}" rx="2" fill="none" stroke="${colors.line}" stroke-width="1" stroke-opacity="0.6"/>`,
         );
         frameLayers.push(
           `<rect class="labelBox" x="${formatNumber(node.left)}" y="${formatNumber(
@@ -1105,7 +1183,7 @@ export function renderSequenceDiagram(
       for (const [top, bottom] of lifelineGaps[index])
         path += ` L ${x} ${formatNumber(top)} M ${x} ${formatNumber(bottom)}`;
       path += ` L ${x} ${formatNumber(bottomBoxTop)}`;
-      return `<path class="actor-line" d="${path}" fill="none" stroke="${colors.actorLine}" stroke-width="1" stroke-dasharray="3 4" stroke-opacity="0.38"/>`;
+      return `<path class="actor-line" d="${path}" fill="none" stroke="${colors.actorLine}" stroke-width="1.1" stroke-dasharray="3 4" stroke-opacity="${lifelineOpacity[theme]}"/>`;
     })
     .join("");
   const topActors = actors
