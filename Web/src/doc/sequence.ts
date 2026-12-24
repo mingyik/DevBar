@@ -1,3 +1,4 @@
+import { parseColor, partitionPaint } from "./diagram-contrast";
 import { measureWithFallback, escapeXml } from "./svg-text";
 export interface SequenceActor {
   id: string;
@@ -87,8 +88,8 @@ const NOTE_WRAP_WIDTH = 240;
 const NOTE_SIDE_GAP = 12;
 const NOTE_AFTER = 8;
 const NOTE_TONES = {
-  light: { fill: "0.42", stroke: "0.6" },
-  dark: { fill: "0.14", stroke: "0.54" },
+  light: { fill: "0.42", stroke: "0.7" },
+  dark: { fill: "0.17", stroke: "0.76" },
 } as const;
 const FRAME_TAB_PADDING_X = 8;
 const FRAME_PADDING_BOTTOM = 4;
@@ -633,6 +634,71 @@ function readColors(
     text: readColor(variables, "textColor", "lineColor"),
   };
 }
+// The SVG is detached. Canvas resolves named Mermaid theme colors without layout.
+function stylePartitions(
+  root: SVGSVGElement,
+  colors: Colors,
+  baseColor: string,
+) {
+  const groups = Array.from(root.querySelectorAll<SVGRectElement>("rect.rect"));
+  if (!groups.length) return;
+  const context = root.ownerDocument?.createElement("canvas").getContext("2d");
+  function resolve(value: string) {
+    const parsed = parseColor(value);
+    if (
+      parsed ||
+      !context ||
+      !/^([a-z]+)$/i.test(value) ||
+      !CSS.supports("color", value) ||
+      /^(currentcolor|inherit|initial|unset|revert)$/i.test(value)
+    )
+      return parsed;
+    context.fillStyle = value;
+    return parseColor(context.fillStyle);
+  }
+  const ink = resolve(colors.signalText) ?? resolve(colors.text);
+  const base = resolve(baseColor) ?? resolve(colors.actorBkg);
+  if (!ink || !base) return;
+  const noteFill = resolve(colors.noteBkg),
+    noteInk = resolve(colors.noteText);
+  const notes = Array.from(root.querySelectorAll<SVGRectElement>("rect.note"));
+  const attr = (r: SVGRectElement, name: string) =>
+    Number(r.getAttribute(name));
+  for (const rect of groups) {
+    const fill = resolve(rect.style.fill || rect.getAttribute("fill") || "");
+    if (!fill) continue;
+    const alpha = (key: string) =>
+      Number(rect.style.getPropertyValue(key) || rect.getAttribute(key) || 1);
+    const hasNote = notes.some((n) =>
+      ["x", "y"].every((axis, i) => {
+        const size = i ? "height" : "width";
+        return (
+          attr(n, axis) < attr(rect, axis) + attr(rect, size) &&
+          attr(rect, axis) < attr(n, axis) + attr(n, size)
+        );
+      }),
+    );
+    const paint = partitionPaint(
+      fill,
+      base,
+      ink,
+      alpha("fill-opacity") * alpha("opacity"),
+      hasNote && noteFill && noteInk
+        ? {
+            fill: noteFill,
+            ink: noteInk,
+            opacity: Number(NOTE_TONES.dark.fill),
+          }
+        : undefined,
+    );
+    if (!paint) continue;
+    rect.style.setProperty("fill", paint.fill, "important");
+    rect.style.setProperty("stroke", paint.stroke, "important");
+    rect.style.strokeWidth = "1";
+    rect.style.strokeOpacity = "0.7";
+  }
+}
+
 export function styleNativeSequence(
   root: SVGSVGElement,
   theme: "dark" | "light",
@@ -640,6 +706,12 @@ export function styleNativeSequence(
 ) {
   const colors = readColors(variables, theme);
   const tone = NOTE_TONES[theme];
+  if (theme === "dark")
+    stylePartitions(
+      root,
+      colors,
+      readColor(variables, "background", "actorBkg"),
+    );
   for (const line of Array.from(
     root.querySelectorAll<SVGElement>(".actor-line"),
   )) {

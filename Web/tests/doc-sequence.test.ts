@@ -185,7 +185,7 @@ it("adapts note tone, compact padding and text contrast between themes", () => {
     measureText: measure,
   })!;
   expect(light).toContain('fill="light-yellow" fill-opacity="0.42"');
-  expect(light).toContain('stroke="light-border" stroke-opacity="0.6"');
+  expect(light).toContain('stroke="light-border" stroke-opacity="0.7"');
   expect(light).toContain('fill="light-text"');
   expect(light).toContain('class="note"');
   expect(light).toMatch(/class="note"[^>]*height="48"/);
@@ -194,8 +194,8 @@ it("adapts note tone, compact padding and text contrast between themes", () => {
     themeVariables: variables,
     measureText: measure,
   })!;
-  expect(dark).toContain('fill="dark-warm" fill-opacity="0.14"');
-  expect(dark).toContain('stroke="dark-gold" stroke-opacity="0.54"');
+  expect(dark).toContain('fill="dark-warm" fill-opacity="0.17"');
+  expect(dark).toContain('stroke="dark-gold" stroke-opacity="0.76"');
   expect(dark).toContain('fill="dark-text"');
   expect(dark).toContain('stroke-dasharray="3 4" stroke-opacity="0.38"');
 });
@@ -376,7 +376,7 @@ it("applies the same warm note palette to native sequence fallback", () => {
   expect(rect.style).toMatchObject({
     fill: "warm",
     stroke: "gold",
-    fillOpacity: "0.14",
+    fillOpacity: "0.17",
   });
   expect(label.style).toMatchObject({ fill: colors.textColor });
 });
@@ -397,4 +397,33 @@ it("aligns nested parallel and alternative frames spanning the same lanes", () =
   );
   expect(frames).toHaveLength(2);
   expect(frames[0]).toEqual(frames[1]);
+});
+
+it("only restyles dark native rect partitions, leaving actor and activation fills alone", () => {
+  const rect = {
+    getAttribute: (k: string) => (k === "fill" ? "rgb(235,245,255)" : null),
+    style: {
+      getPropertyValue: () => "",
+      setProperty(k: string, v: string) {
+        Object.assign(this, { [k]: v });
+      },
+    },
+  };
+  const queried: string[] = [];
+  const root = {
+    querySelectorAll(selector: string) {
+      queried.push(selector);
+      return selector === "rect.rect" ? [rect] : [];
+    },
+  } as unknown as SVGSVGElement;
+  styleNativeSequence(root, "light", colors);
+  expect(rect.style).not.toHaveProperty("fill");
+  styleNativeSequence(root, "dark", colors);
+  expect(rect.style).toMatchObject({
+    strokeWidth: "1",
+    fill: expect.any(String),
+    stroke: expect.any(String),
+  });
+  expect(queried).not.toContain("rect");
+  expect(queried).not.toContain("rect.actor");
 });

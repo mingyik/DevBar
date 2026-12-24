@@ -1,0 +1,50 @@
+import { expect, it } from "vitest";
+import {
+  parseColor,
+  contrast,
+  composite,
+  partitionPaint,
+} from "../src/doc/diagram-contrast";
+
+const color = (s: string) => parseColor(s)!;
+const base = color("#333"),
+  ink = color("#d3d3d3");
+const note = { fill: color("#ffd690"), ink: color("#ccc"), opacity: 0.17 };
+
+it.each(["rgb(235,245,255)", "rgb(255,240,230)"])(
+  "keeps the tint and readable nested notes on %s",
+  (input) => {
+    const original = color(input);
+    const paint = partitionPaint(original, base, ink, 1, note)!;
+    const mapped = color(paint.fill);
+    expect(Math.sign(mapped.r - mapped.b)).toBe(
+      Math.sign(original.r - original.b),
+    );
+    expect(contrast(mapped, ink)).toBeGreaterThanOrEqual(4.5);
+    expect(
+      contrast(composite(note.fill, mapped, note.opacity), note.ink),
+    ).toBeGreaterThanOrEqual(4.5);
+    expect(color(paint.stroke).r).toBeGreaterThan(mapped.r);
+  },
+);
+it("only remaps a readable partition if its note loses contrast", () => {
+  const mid = color("#505050");
+  expect(partitionPaint(mid, base, ink, 1)).toBeUndefined();
+  expect(partitionPaint(mid, base, ink, 1, note)).toBeDefined();
+  expect(partitionPaint(base, base, ink, 1, note)).toBeUndefined();
+  expect(partitionPaint(color("#fff"), base, ink, 0.02, note)).toBeUndefined();
+});
+it("keeps neutral colors neutral and preserves alpha", () => {
+  const result = color(
+    partitionPaint(color("rgba(240,240,240,0.8)"), base, ink, 1, note)!.fill,
+  );
+  expect(result.r).toBe(result.b);
+  expect(result.r).toBe(result.g);
+  expect(result.a).toBe(0.8);
+});
+it("parses numeric SVG colors without a DOM and skips unsupported paints", () => {
+  expect(color("hsl(240 100% 50% / 50%)")).toEqual(color("rgba(0,0,255,0.5)"));
+  expect(color("#abcd")).toEqual(color("#aabbccdd"));
+  expect(parseColor("url(#pattern)")).toBeUndefined();
+  expect(parseColor("none")).toBeUndefined();
+});
