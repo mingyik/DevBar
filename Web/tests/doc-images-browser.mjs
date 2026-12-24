@@ -80,6 +80,9 @@ try {
     );
     window.calls = [];
     window.exports = [];
+    window.active = 0;
+    window.maxActive = 0;
+    window.failOnce = new Set(["https://invalid.example/logo"]);
     window.webkit = {
       messageHandlers: {
         devbar: {
@@ -90,7 +93,14 @@ try {
               return '{"status":"saved"}';
             }
             window.calls.push([type, payload.documentId, payload.address]);
-            if (window.calls.length === 1) return '{"status":"timeout"}';
+            window.active++;
+            window.maxActive = Math.max(window.maxActive, window.active);
+            await new Promise((resolve) => window.setTimeout(resolve, 15));
+            window.active--;
+            if (window.failOnce.has(payload.address)) {
+              window.failOnce.delete(payload.address);
+              return '{"status":"timeout"}';
+            }
             return JSON.stringify({
               source:
                 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -104,7 +114,7 @@ try {
       await renderDocument(
         root,
         prefix +
-          ' <a href="https://invalid.example/link"><img src="https://invalid.example/logo" width="100" height="24" style="vertical-align:middle" alt="图标"></a> 后\n\n![未加载](https://invalid.example/other?secret=1)\n\n![禁止](http://invalid.example/a)',
+          ' <a href="https://invalid.example/link"><img src="https://invalid.example/logo" width="100" height="24" style="vertical-align:middle" alt="图标"></a> 后\n\n![未加载](https://invalid.example/other?secret=1)\n\n![图2](https://invalid.example/two)\n\n![图3](https://invalid.example/three)\n\n![图4](https://invalid.example/four)\n\n![禁止](http://invalid.example/a)',
         {
           theme: "light",
           mode: "markdown",
@@ -125,29 +135,23 @@ try {
         );
     };
     await window.redraw("前");
-    root.querySelector(".image-load").click();
   });
-  assert.equal(await page.locator(".image-load").count(), 2);
-  assert.deepEqual(await page.evaluate(() => window.calls), []);
-  const chip = page.locator(".image-inline");
-  await chip.click();
+  // HTTPS images auto-load with bounded concurrency; logo fails once and waits for retry.
   await page.waitForFunction(
     () =>
+      document.querySelectorAll(".remote-image-loaded img").length === 3 &&
       document.querySelector(".image-inline button")?.textContent === "重试",
   );
-  await chip.locator("button").click();
-  await page.waitForSelector(".remote-image-loaded img");
+  assert.ok((await page.evaluate(() => window.maxActive)) <= 3);
+  const callsAfterFirstLoad = await page.evaluate(() => window.calls.length);
+  assert.equal(callsAfterFirstLoad, 4);
+  // Re-rendering does not loop-retry the failed image or refetch cached ones.
   await page.evaluate(() => window.redraw("编辑"));
-  assert.deepEqual(
-    await page
-      .locator(".remote-image-loaded img")
-      .evaluate((img) => [
-        img.width,
-        img.height,
-        window.getComputedStyle(img).verticalAlign,
-      ]),
-    [100, 24, "middle"],
+  assert.equal(
+    await page.evaluate(() => window.calls.length),
+    callsAfterFirstLoad,
   );
+  // Export before retrying: loaded images embed data:, failed keeps placeholder without URL leak.
   await page.evaluate(() => window.capture());
   const exports = await page.evaluate(() => window.exports);
   assert.deepEqual(
@@ -156,15 +160,31 @@ try {
   );
   for (const { html } of exports) {
     assert.match(html, /data:image\/png;base64,/);
-    assert.match(html, /未加载/);
+    assert.match(html, /图标/);
     assert.doesNotMatch(html, /secret=1|image-load"|src="https?:/);
   }
+  // Clicking retry loads the failed inline image and restores its size & alignment.
+  await page.locator(".image-inline button").click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".remote-image-loaded img").length === 4,
+  );
+  assert.deepEqual(
+    await page
+      .locator(".image-inline, .remote-image-loaded img")
+      .first()
+      .evaluate((img) => [
+        img.width,
+        img.height,
+        window.getComputedStyle(img).verticalAlign,
+      ]),
+    [100, 24, "middle"],
+  );
+  // http:// image is never auto-loaded.
+  const allAddresses = await page.evaluate(() => window.calls.map((c) => c[2]));
+  assert.ok(allAddresses.every((url) => url.startsWith("https://")));
+  // Switching document clears cache.
   await page.evaluate(() => window.redraw("切换", true));
   assert.equal(await page.locator(".remote-image-loaded").count(), 0);
-  assert.deepEqual(
-    await page.evaluate(() => window.calls),
-    Array(2).fill(["doc.remoteImage", "doc-a", "https://invalid.example/logo"]),
-  );
   assert.equal(externalRequests, 0);
   console.log("Image layout passed, zero external requests");
 } finally {

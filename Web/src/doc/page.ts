@@ -850,8 +850,10 @@ export class DocPage {
       (this.display === "preview" || this.display === "split") &&
       !this.shell.root.hidden &&
       !this.shell.preview.classList.contains("document-preview-pending")
-    )
+    ) {
       void this.render();
+      if (this.mode === "markdown") this.remoteImages.refresh();
+    }
   }
   private async cacheDraft() {
     const draft = this.state();

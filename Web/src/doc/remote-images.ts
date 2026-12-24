@@ -4,8 +4,11 @@ import { strings } from "../strings";
 import { localImage } from "./local-image";
 
 export class RemoteImages {
+  private static readonly maxConcurrent = 3;
   private cache = new BoundedTextCache(64, 64 * 1024 * 1024);
   private pending = new Set<string>();
+  private queued: string[] = [];
+  private failed = new Set<string>();
   private generation = 0;
 
   private root: HTMLElement;
@@ -25,10 +28,13 @@ export class RemoteImages {
   clear() {
     this.generation++;
     this.pending.clear();
+    this.queued = [];
+    this.failed.clear();
     this.cache.clear();
   }
 
-  refresh(failed?: string) {
+  refresh() {
+    const canAutoLoad = this.enabled();
     for (const item of Array.from(
       this.root.querySelectorAll<HTMLElement>(
         ".external-image[data-image-address]",
@@ -58,22 +64,50 @@ export class RemoteImages {
           if (!inline && event.target !== button) return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.isTrusted && this.enabled() && this.root.contains(item))
-            void this.load(address);
+          if (event.isTrusted && this.enabled() && this.root.contains(item)) {
+            this.failed.delete(address);
+            this.enqueue(address);
+          }
         };
       }
-      const busy = this.pending.has(address);
+      if (
+        canAutoLoad &&
+        !this.failed.has(address) &&
+        !this.pending.has(address) &&
+        !this.queued.includes(address)
+      ) {
+        this.enqueue(address, false);
+      }
+      const busy = this.pending.has(address) || this.queued.includes(address);
+      const isFailed = this.failed.has(address);
       button.disabled = busy;
-      if (busy || failed === address || !button.textContent) {
-        const label = busy
-          ? strings.loadingImage
-          : failed === address
-            ? strings.retryImage
-            : strings.loadImage;
-        button.textContent =
-          inline && label === strings.loadImage ? "↓" : label;
+      const label = busy
+        ? strings.loadingImage
+        : isFailed
+          ? strings.retryImage
+          : strings.loadImage;
+      const nextText = inline && label === strings.loadImage ? "↓" : label;
+      if (button.textContent !== nextText) {
+        button.textContent = nextText;
         button.setAttribute("aria-label", label + " " + new URL(address).host);
       }
+    }
+  }
+
+  private enqueue(address: string, renderNow = true) {
+    if (this.pending.has(address) || this.queued.includes(address)) return;
+    this.queued.push(address);
+    this.pump();
+    if (renderNow) this.refresh();
+  }
+
+  private pump() {
+    while (
+      this.pending.size < RemoteImages.maxConcurrent &&
+      this.queued.length > 0
+    ) {
+      const next = this.queued.shift()!;
+      void this.load(next);
     }
   }
 
@@ -82,6 +116,7 @@ export class RemoteImages {
     const generation = this.generation;
     this.pending.add(address);
     this.refresh();
+    let loaded = false;
     try {
       const { source } = await post("doc.remoteImage", {
         address,
@@ -96,13 +131,19 @@ export class RemoteImages {
       const image = new Image();
       image.src = source;
       await image.decode();
-      if (generation === this.generation) this.cache.set(address, source);
+      if (generation === this.generation) {
+        this.cache.set(address, source);
+        this.failed.delete(address);
+        loaded = true;
+      }
     } catch {
       // A rejected bridge call or decode leaves a retry control in place.
     } finally {
       if (generation === this.generation) {
+        if (!loaded) this.failed.add(address);
         this.pending.delete(address);
-        this.refresh(address);
+        this.pump();
+        this.refresh();
       }
     }
   }
