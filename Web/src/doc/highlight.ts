@@ -17,23 +17,27 @@ const aliases: Record<string, string> = {
   py: "python",
   kt: "kotlin",
 };
-export const languages = [
-  "json",
-  "javascript",
-  "typescript",
-  "swift",
-  "python",
-  "go",
-  "java",
-  "kotlin",
-  "sql",
-  "shellscript",
-  "yaml",
-  "html",
-  "css",
-  "diff",
-  "markdown",
-];
+const loaders = {
+  json: () => import("@shikijs/langs/json"),
+  javascript: () => import("@shikijs/langs/javascript"),
+  typescript: () => import("@shikijs/langs/typescript"),
+  swift: () => import("@shikijs/langs/swift"),
+  python: () => import("@shikijs/langs/python"),
+  go: () => import("@shikijs/langs/go"),
+  java: () => import("@shikijs/langs/java"),
+  kotlin: () => import("@shikijs/langs/kotlin"),
+  sql: () => import("@shikijs/langs/sql"),
+  shellscript: () => import("@shikijs/langs/shellscript"),
+  yaml: () => import("@shikijs/langs/yaml"),
+  html: () => import("@shikijs/langs/html"),
+  css: () => import("@shikijs/langs/css"),
+  diff: () => import("@shikijs/langs/diff"),
+  markdown: () => import("@shikijs/langs/markdown"),
+};
+type Language = keyof typeof loaders;
+export const languages = Object.keys(loaders);
+const loadedLangs = new Set<Language>();
+const loadingLangs = new Map<Language, Promise<void>>();
 const themeNames: Record<Theme, string> = {
   light: "devbar-yosemite-light",
   dark: "devbar-tomorrow-dark",
@@ -57,29 +61,34 @@ let warned = false;
 export function getHighlighter() {
   return (highlighter ??= createHighlighterCore({
     themes: [light as ThemeInput, dark as ThemeInput],
-    langs: [
-      import("@shikijs/langs/json"),
-      import("@shikijs/langs/javascript"),
-      import("@shikijs/langs/typescript"),
-      import("@shikijs/langs/swift"),
-      import("@shikijs/langs/python"),
-      import("@shikijs/langs/go"),
-      import("@shikijs/langs/java"),
-      import("@shikijs/langs/kotlin"),
-      import("@shikijs/langs/sql"),
-      import("@shikijs/langs/shellscript"),
-      import("@shikijs/langs/yaml"),
-      import("@shikijs/langs/html"),
-      import("@shikijs/langs/css"),
-      import("@shikijs/langs/diff"),
-      import("@shikijs/langs/markdown"),
-    ],
+    langs: [],
     engine: createJavaScriptRegexEngine(),
   }));
+}
+function ensureLanguage(
+  lang: Language,
+  owner: ReturnType<typeof getHighlighter>,
+) {
+  if (loadedLangs.has(lang)) return;
+  const existing = loadingLangs.get(lang);
+  if (existing) return existing;
+  const work = Promise.all([owner, loaders[lang]()])
+    .then(async ([renderer, grammar]) => {
+      if (owner !== highlighter) return;
+      await renderer.loadLanguage(grammar.default);
+      if (owner === highlighter) loadedLangs.add(lang);
+    })
+    .finally(() => {
+      if (owner === highlighter) loadingLangs.delete(lang);
+    });
+  loadingLangs.set(lang, work);
+  return work;
 }
 export async function releaseHighlighter(): Promise<void> {
   const current = highlighter;
   highlighter = undefined;
+  loadedLangs.clear();
+  loadingLangs.clear();
   codeCache.clear();
   warned = false;
   if (current) await current.then((loaded) => loaded.dispose()).catch(() => {});
@@ -102,8 +111,11 @@ export async function highlightCode(
   const key = JSON.stringify([theme, lang, text]);
   const cached = codeCache.get(key);
   if (cached !== undefined) return cached;
+  const owner = getHighlighter();
   try {
-    const renderer = await getHighlighter();
+    await ensureLanguage(lang as Language, owner);
+    const renderer = await owner;
+    if (owner !== highlighter) return plain();
     const html = renderer.codeToHtml(text, {
       lang,
       theme: themeNames[theme],
@@ -112,7 +124,7 @@ export async function highlightCode(
     codeCache.set(key, html);
     return html;
   } catch {
-    if (!warned) {
+    if (owner === highlighter && !warned) {
       console.warn("代码高亮不可用，已显示原文");
       warned = true;
     }
