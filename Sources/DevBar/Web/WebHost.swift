@@ -30,6 +30,9 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
   var onImageImport: ((Data, String?) -> String?)?
   var onDraftSnapshot: (([String: Any]) -> Void)?
   var onDocumentDirty: ((Bool) -> Void)?
+  var onDocumentRenderFailed: ((String?) -> Void)?
+  private var loadingImport: [String: BridgeJSON]?
+  private var imported = false
   var onDocumentLoaded: ((String?) -> Void)?
 
   private let previewImage = PreviewImage()
@@ -187,10 +190,29 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
 
   func setDocumentPreviewPending(_ pending: Bool) {
     if pending { loadID += 1 }
+    loadingImport = nil
+    imported = false
     previewPending = pending
     send(
       type: "doc.previewPending",
       payload: ["pending": .bool(pending), "loadID": .number(Double(loadID))])
+  }
+
+  func retryDocumentRender() {
+    guard let loadingImport else { return }
+    loadID += 1
+    send(
+      type: "doc.previewPending",
+      payload: ["pending": .bool(true), "loadID": .number(Double(loadID))])
+    if imported {
+      send(type: "doc.retry", payload: ["loadID": .number(Double(loadID))])
+    } else {
+      send(type: "doc.import", payload: loadingImport)
+    }
+  }
+
+  func retryStartup() {
+    if !ready && panelVisible && generation > 0 { rebuild() }
   }
 
   func toggleDocumentMode() { send(type: "doc.toggleMode", payload: [:]) }
@@ -370,6 +392,14 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     guard webView === self.webView, !webViewReleased else { return }
     logger.error("webContentTerminated")
     rebuild()
+    if let loadingImport,
+      !pending.contains(where: {
+        $0.type == "doc.import" && $0.payload["loadID"] == .number(Double(loadID))
+      })
+    {
+      imported = false
+      send(type: "doc.import", payload: loadingImport)
+    }
   }
 
   func webView(
@@ -620,9 +650,17 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
         onDocumentDirty?(dirty)
       }
       return "{}"
-    case "doc.loaded":
-      trace("documentImported")
-      onDocumentLoaded?(payload["documentId"]?.stringValue)
+    case "doc.imported", "doc.loaded", "doc.renderFailed":
+      guard payload["loadID"] == .number(Double(loadID)) else { return "{}" }
+      if envelope.type == "doc.imported" {
+        imported = true
+        trace("documentImported")
+      } else if envelope.type == "doc.loaded" {
+        trace("documentFirstVisible")
+        onDocumentLoaded?(payload["documentId"]?.stringValue)
+      } else {
+        onDocumentRenderFailed?(payload["documentId"]?.stringValue)
+      }
       return "{}"
     case "state.save":
       if let screen = payload["screen"]?.stringValue, let state = payload["state"] {
@@ -720,6 +758,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     case "theme.set", "panel.size", "settings.set", "doc.previewPending": key = type
     default: key = nil
     }
+    if type == "doc.import" && previewPending { loadingImport = payload }
     if type == "doc.import" { message.payload["loadID"] = .number(Double(loadID)) }
     guard ready else {
       if key == nil { pending.append(message) }
@@ -807,7 +846,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     logger.notice("memoryFlush")
     if ready {
       let envelope = BridgeEnvelope(
-        v: 1, id: UUID().uuidString, type: "state.flush", payload: [:]
+        v: 1, id: UUID().uuidString, type: "state.flush", payload: ["cacheDraft": .bool(true)]
       ).encoded()
       let replied = await requestMemoryFlush(envelope)
       guard revision == visibilityRevision, epoch == generation, !panelVisible else { return }

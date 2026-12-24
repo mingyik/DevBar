@@ -87,7 +87,7 @@ const bridge = {
         break;
       }
       case "doc.previewPending":
-        doc.setPreviewPending(payload.pending === true);
+        doc.setPreviewPending(payload.pending === true, payload.loadID);
         break;
       case "doc.toggleMode":
       case "doc.cycleMode":
@@ -128,13 +128,23 @@ const bridge = {
         await transitions.catch(() => {});
         if (current === "doc") await doc.export();
         break;
+      case "doc.retry":
+        if (typeof payload.loadID === "number")
+          doc.retryPreview(payload.loadID);
+        break;
       case "doc.import": {
         const admission = await post("input.check", {
           bytes: new TextEncoder().encode(
             typeof payload.text === "string" ? payload.text : "",
           ).length,
         });
-        if (admission.allowed === false) break;
+        if (admission.allowed === false) {
+          await post("doc.renderFailed", {
+            loadID: payload.loadID,
+            documentId: payload.documentId,
+          });
+          break;
+        }
         doc.import(
           typeof payload.text === "string" ? payload.text : "",
           typeof payload.fileName === "string" ? payload.fileName : null,
@@ -153,6 +163,7 @@ const bridge = {
           typeof payload.modeLocked === "boolean"
             ? payload.modeLocked
             : undefined,
+          typeof payload.loadID === "number" ? payload.loadID : undefined,
         );
         scheduleSave("doc");
         break;
@@ -186,6 +197,7 @@ const bridge = {
         // work may run here after an asynchronous save races a reopen.
         await transitions.catch(() => {});
         await save(true);
+        if (payload.cacheDraft === true) await doc.cacheDraft();
         return { ok: true };
     }
     return {};
@@ -225,7 +237,6 @@ const bridge = {
     original?: string | null,
   ) {
     doc.markSaved(text, fileName, documentId, original);
-    scheduleSave("doc");
     return { ok: true };
   },
 };
@@ -271,7 +282,7 @@ async function start(): Promise<void> {
       page === "doc" &&
       (initial.previewPending === true || reply.previewPending === true)
     )
-      doc.setPreviewPending(true);
+      doc.setPreviewPending(true, initial.loadID);
     if (reply.state && typeof reply.state === "object")
       if (page === "json")
         await json.restore(reply.state as Partial<PageState>);
@@ -293,7 +304,7 @@ async function start(): Promise<void> {
     stateLoad,
   });
   applyConfig(reply);
-  doc.setPreviewPending(reply.previewPending === true);
+  doc.setPreviewPending(reply.previewPending === true, reply.loadID);
 }
 function applyConfig(reply: Record<string, unknown>) {
   document.documentElement.dataset.size =

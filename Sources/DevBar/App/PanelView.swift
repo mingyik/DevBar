@@ -15,6 +15,7 @@ struct PanelView: View {
   @Bindable var storage: StorageSettings
   @Bindable var documents: DocumentSession
   @Bindable var updater: AppUpdater
+  @State private var showLoadingText = false
   @State private var draggedPage: PanelModel.Page?
   @State private var pageFrames: [PanelModel.Page: CGRect] = [:]
   @State private var pageDragLocation: CGPoint?
@@ -236,7 +237,25 @@ struct PanelView: View {
     case .clipboard:
       ClipboardListView(controller: clipboard, scheme: scheme).padding(.horizontal, -4)
     case .json, .qr, .doc:
+      let covered = model.page == .doc && (model.documentLoading || model.documentLoadFailed)
       WebViewBox(host: webHost).id(webHost.generation)
+        .allowsHitTesting(!covered)
+        .overlay {
+          if covered { DesignTokens.opaqueBackdrop(scheme) }
+          if model.page == .doc && model.documentLoadFailed {
+            VStack(spacing: 10) {
+              Text(Strings.documentLoadFailed)
+              Button(Strings.retryDocument) { model.retryDocumentLoad?() }
+            }.foregroundStyle(DesignTokens.textSecondary(scheme))
+          } else if covered {
+            placeholder(showLoadingText ? Strings.openingDocument : "", scheme)
+              .task {
+                showLoadingText = false
+                do { try await Task.sleep(for: .milliseconds(135)) } catch { return }
+                showLoadingText = true
+              }.onDisappear { showLoadingText = false }
+          }
+        }
     case .settings:
       settings(scheme)
     }

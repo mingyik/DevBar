@@ -597,8 +597,7 @@ body {
 #doc .preview {
   z-index: 2;
 }
-#doc .preview.document-preview-pending,
-#doc .preview.document-preview-rendering {
+#doc .preview.document-preview-pending {
   visibility: hidden;
 }
 

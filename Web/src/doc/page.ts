@@ -85,6 +85,7 @@ export class DocPage {
   private infoTimer: ReturnType<typeof setTimeout> | undefined;
   private renderKey = "";
   private importRevision = 0;
+  private loadID = 0;
   private released = false;
   private layoutReadyAt = 0;
   private scrollSource: "editor" | "preview" | null = null;
@@ -357,7 +358,10 @@ export class DocPage {
     savedText?: string,
     display?: DisplayMode,
     modeLocked?: boolean,
+    loadID = this.loadID,
   ) {
+    if (loadID < this.loadID) return;
+    this.loadID = loadID;
     this.remoteImages.clear();
     this.closeImage?.();
     clearTimeout(this.draftTimer);
@@ -395,26 +399,56 @@ export class DocPage {
     const finishClearingPreview = this.blockPreviewScroll();
     clearDocumentPreview(this.shell.preview);
     finishClearingPreview();
-    this.shell.preview.classList.toggle(
-      "document-preview-rendering",
-      this.shell.preview.classList.contains("document-preview-pending"),
-    );
-    const revision = ++this.importRevision;
+    this.importRevision++;
     this.updateControls();
     this.emitMode();
     this.shell.setDisplay(this.display);
-    const importedID = this.documentID;
-    const notifyLoaded = () => {
-      if (this.importRevision !== revision || this.documentID !== importedID)
+    void post("doc.imported", { loadID });
+    void this.finishImport(loadID);
+  }
+
+  private async finishImport(loadID: number) {
+    const revision = this.importRevision;
+    const current = () =>
+      this.loadID === loadID &&
+      this.importRevision === revision &&
+      !this.released;
+    const payload = { loadID, documentId: this.documentID };
+    this.released = false;
+    try {
+      if (this.display !== "source" && !(await this.render())) {
+        if (current()) void post("doc.renderFailed", payload);
         return;
-      this.shell.preview.classList.remove("document-preview-rendering");
-      void post("doc.loaded", { documentId: importedID });
-    };
-    if (this.display === "preview" || this.display === "split") {
-      void this.render().finally(notifyLoaded);
-    } else {
-      notifyLoaded();
+      }
+      if (!current()) return;
+      this.shell.preview.classList.remove("document-preview-pending");
+      // Occluded WKWebViews can pause animation frames. In that case only
+      // acknowledge a completed render with a visible, laid-out target.
+      let notified = false;
+      const visible = () => {
+        if (notified || !current() || this.shell.root.hidden) return;
+        const target =
+          this.display === "source" ? this.shell.source : this.shell.preview;
+        if (
+          target.hidden ||
+          !target.getClientRects().length ||
+          getComputedStyle(target).visibility !== "visible"
+        )
+          return;
+        notified = true;
+        clearTimeout(fallback);
+        void post("doc.loaded", payload);
+      };
+      const fallback = setTimeout(visible, 32);
+      requestAnimationFrame(visible);
+    } catch {
+      if (current()) void post("doc.renderFailed", payload);
     }
+  }
+  retryPreview(loadID: number) {
+    if (loadID !== this.loadID) return;
+    this.renderKey = "";
+    void this.finishImport(loadID);
   }
   private updateControls() {
     this.shell.fileDirty = this.dirty();
@@ -769,7 +803,9 @@ export class DocPage {
   togglePreview() {
     this.cycleDisplayMode();
   }
-  setPreviewPending(pending: boolean) {
+  setPreviewPending(pending: boolean, loadID: unknown = this.loadID) {
+    if (typeof loadID !== "number" || loadID < this.loadID) return;
+    this.loadID = loadID;
     this.shell.preview.classList.toggle("document-preview-pending", pending);
     if (!pending) this.refresh();
   }
@@ -855,7 +891,7 @@ export class DocPage {
       if (this.mode === "markdown") this.remoteImages.refresh();
     }
   }
-  private async cacheDraft() {
+  async cacheDraft() {
     const draft = this.state();
     await post("doc.cacheDraft", {
       text: draft.text,
@@ -879,8 +915,7 @@ export class DocPage {
     clearTimeout(this.previewTimer);
     this.previewPendingSince = undefined;
     clearTimeout(this.infoTimer);
-    await this.pending;
-    this.shell.preview.replaceChildren();
+    clearDocumentPreview(this.shell.preview);
     this.renderKey = "";
     releaseDocumentPreview(
       this.shell.preview.ownerDocument,
@@ -952,6 +987,7 @@ export class DocPage {
     this.documentID = documentId;
     this.updateMetadata();
     this.updateControls();
+    this.shell.onStateChange();
   }
   state(): DocumentState {
     return {
@@ -969,7 +1005,7 @@ export class DocPage {
     this.remoteImages.clear();
     clearTimeout(this.draftTimer);
     this.importRevision++;
-    this.shell.preview.classList.remove("document-preview-rendering");
+
     this.shell.restore(state);
     const restoredName = state.fileName ?? null;
     const extension = restoredName?.split(".").pop()?.toLowerCase();

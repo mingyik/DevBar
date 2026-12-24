@@ -23,6 +23,7 @@ final class PanelController {
   private var documentSidebarOverlap: CGFloat = 0
   private var openGeneration = 0
   private var loadingDocumentID: String?
+  var documentRenderTimeout: Duration = .seconds(8)
   private var documentLoadingTimeoutTask: Task<Void, Never>?
   private var documentAlertVisible = false
   private let host: NSHostingView<PanelView>
@@ -140,6 +141,10 @@ final class PanelController {
     }
     webHost.onDocumentDirty = { [weak self] dirty in
       self?.model.documentDirty = dirty
+    }
+    webHost.onDocumentRenderFailed = { [weak self] id in
+      guard let self, let id, loadingDocumentID == id else { return }
+      failDocumentRender()
     }
     webHost.onDocumentLoaded = { [weak self] documentID in
       guard let self, let expectedID = self.loadingDocumentID, expectedID == documentID else {
@@ -1020,6 +1025,8 @@ final class PanelController {
 
   private func beginDocumentLoading(selectionID: String?) {
     documentLoadingTimeoutTask?.cancel()
+    model.retryDocumentLoad = nil
+    model.documentLoadFailed = false
     model.pendingDocumentSelectionID = selectionID
     model.documentLoading = true
     webHost.setDocumentPreviewPending(true)
@@ -1028,11 +1035,26 @@ final class PanelController {
 
   private func expectDocumentRender(id: String) {
     loadingDocumentID = id
+    let timeout = documentRenderTimeout
     let generation = openGeneration
     documentLoadingTimeoutTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(2))
+      try? await Task.sleep(for: timeout)
       guard let self, !Task.isCancelled, self.openGeneration == generation else { return }
-      self.finishDocumentLoading()
+      self.failDocumentRender()
+    }
+  }
+
+  private func failDocumentRender() {
+    guard let id = loadingDocumentID else { return }
+    documentLoadingTimeoutTask?.cancel()
+    model.documentLoadFailed = true
+    model.documentLoading = false
+    model.retryDocumentLoad = { [weak self] in
+      guard let self, self.loadingDocumentID == id else { return }
+      self.model.documentLoadFailed = false
+      self.model.documentLoading = true
+      self.expectDocumentRender(id: id)
+      self.webHost.retryDocumentRender()
     }
   }
 
@@ -1044,9 +1066,12 @@ final class PanelController {
   private func finishDocumentLoading() {
     documentLoadingTimeoutTask?.cancel()
     documentLoadingTimeoutTask = nil
+    if model.documentLoading || model.documentLoadFailed { openGeneration += 1 }
     loadingDocumentID = nil
     model.pendingDocumentSelectionID = nil
-    if model.documentLoading {
+    model.retryDocumentLoad = nil
+    if model.documentLoading || model.documentLoadFailed {
+      model.documentLoadFailed = false
       model.documentLoading = false
       webHost.setDocumentPreviewPending(false)
     }
@@ -1121,14 +1146,31 @@ final class PanelController {
     return true
   }
 
+  func openMarkdown(_ url: URL, anchor: CGRect?, activateApplication: Bool = true) {
+    guard !sidebarActionInProgress, !documents.saveInProgress else { return }
+    openGeneration += 1
+    let ticket = openGeneration
+    beginDocumentLoading(selectionID: url.standardizedFileURL.path)
+    model.page = .doc
+    show(anchor: anchor, activateApplication: activateApplication)
+    Task { [weak self] in
+      guard let self, self.openGeneration == ticket else { return }
+      await self.performDocumentOpen(url, previewMarkdown: true, revealSidebar: false)
+    }
+  }
+
   func openDocument(
     _ url: URL, previewMarkdown: Bool = false, revealSidebar: Bool = false
   ) async {
     guard !sidebarActionInProgress, !documents.saveInProgress else { return }
     openGeneration += 1
+    beginDocumentLoading(selectionID: url.standardizedFileURL.path)
+    await performDocumentOpen(url, previewMarkdown: previewMarkdown, revealSidebar: revealSidebar)
+  }
+
+  private func performDocumentOpen(_ url: URL, previewMarkdown: Bool, revealSidebar: Bool) async {
     let generation = openGeneration
     let startingPage = model.page
-    beginDocumentLoading(selectionID: url.standardizedFileURL.path)
     logger.notice("documentOpen start")
     let keepsDraftSilently =
       previewMarkdown && ["md", "markdown"].contains(url.pathExtension.lowercased())
@@ -1157,8 +1199,21 @@ final class PanelController {
       }
     case .success(let opened):
       if model.page == .doc && !webHost.isReady {
-        guard await webHost.waitUntilReady(), generation == openGeneration else {
-          finishDocumentLoadingIfCurrent(generation)
+        let ready = await webHost.waitUntilReady()
+        guard generation == openGeneration else { return }
+        guard ready else {
+          finishDocumentLoading()
+          model.documentLoadFailed = true
+          model.retryDocumentLoad = { [weak self] in
+            guard let self else { return }
+            self.webHost.retryStartup()
+            let ticket = self.openGeneration
+            Task {
+              guard ticket == self.openGeneration else { return }
+              await self.openDocument(
+                url, previewMarkdown: previewMarkdown, revealSidebar: revealSidebar)
+            }
+          }
           return
         }
       }

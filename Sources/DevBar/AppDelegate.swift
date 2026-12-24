@@ -48,8 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if !pendingOpenFiles.isEmpty {
       let urls = pendingOpenFiles
       pendingOpenFiles.removeAll()
-      panel.show(anchor: statusItem.anchor)
-      fileDrop.receive(urls)
+      openFiles(urls, via: fileDrop)
     }
     panel.model.fileDrop = fileDrop
     panel.webHost.acceptsFiles = { [weak self] in
@@ -128,7 +127,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     sender.reply(toOpenOrPrint: .success)
     let urls = filenames.map { URL(fileURLWithPath: $0) }
     guard let fileDrop else {
-      pendingOpenFiles.append(contentsOf: urls)
+      if let first = urls.first, ["md", "markdown"].contains(first.pathExtension.lowercased()) {
+        pendingOpenFiles = urls
+      } else {
+        pendingOpenFiles.append(contentsOf: urls)
+      }
+      return
+    }
+    openFiles(urls, via: fileDrop)
+  }
+
+  private func openFiles(_ urls: [URL], via fileDrop: FileDropCoordinator) {
+    if let first = urls.first, ["md", "markdown"].contains(first.pathExtension.lowercased()),
+      MemoryBudget.allows(bytes: 0)
+    {
+      panel.openMarkdown(first, anchor: statusItem.anchor)
+      if urls.count > 1 { panel.model.toast = Strings.fileDropFirst }
       return
     }
     panel.show(anchor: statusItem.anchor)

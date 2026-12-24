@@ -1,6 +1,9 @@
 import DevBarCore
 
 enum Strings {
+  static let openingDocument = "正在打开文稿…"
+  static let documentLoadFailed = "文稿未能显示"
+  static let retryDocument = "重试"
   static let documentInsertImages = "插入本地图片…"
   static let documentImageInvalid = "部分图片无法导入，请检查格式及大小（单张最多 8 MB）"
   static let documentImageWidth = "图片宽度"

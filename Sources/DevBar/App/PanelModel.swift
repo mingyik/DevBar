@@ -89,6 +89,8 @@ final class PanelModel {
   var documentSplit: Bool { documentDisplay == "split" }
   var documentDirty = false
   var documentLoading = false
+  var documentLoadFailed = false
+  @ObservationIgnored var retryDocumentLoad: (() -> Void)?
   var pendingDocumentSelectionID: String?
   var documentSplitButtonTarget: String {
     documentDisplay == "preview" ? "split" : "preview"

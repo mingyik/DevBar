@@ -163,3 +163,37 @@ it("does not export a document replaced during rendering", async () => {
   await result;
   expect(exportPreview).not.toHaveBeenCalled();
 });
+
+it("reports failed renders, ignores superseded loads and signals success on a visible frame", async () => {
+  const { page, preview, nextFrame } = splitPage();
+  const postMessage = vi.fn().mockResolvedValue("{}");
+  vi.stubGlobal("window", {
+    webkit: { messageHandlers: { devbar: { postMessage } } },
+  });
+  vi.stubGlobal("getComputedStyle", () => ({ visibility: "visible" }));
+  Object.assign(preview, { getClientRects: () => [{}] });
+  Object.assign(preview.classList, { remove: vi.fn() });
+  Object.assign(page, { loadID: 1, importRevision: 1, documentID: "test" });
+  const render = vi
+    .spyOn(page, "render")
+    .mockResolvedValueOnce(false)
+    .mockResolvedValue(true);
+  await page["finishImport"](1);
+  expect(postMessage).toHaveBeenCalledWith(
+    expect.stringContaining("doc.renderFailed"),
+  );
+  postMessage.mockClear();
+  await page["finishImport"](1);
+  page.setPreviewPending(true, 2);
+  page.setPreviewPending(false, 1);
+  nextFrame();
+  expect(postMessage).not.toHaveBeenCalled();
+  page.retryPreview(2);
+  await Promise.resolve();
+  expect(render).toHaveBeenCalledTimes(3);
+  expect(postMessage).not.toHaveBeenCalled();
+  nextFrame();
+  expect(postMessage).toHaveBeenCalledWith(
+    expect.stringContaining("doc.loaded"),
+  );
+});

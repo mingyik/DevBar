@@ -1601,3 +1601,53 @@ func removingCurrentDocumentContinuesInItsModeThenShowsEmptyPreview(display: Str
   )
   #expect(heading as? String == "Second")
 }
+
+@MainActor @Test func latestMarkdownWinsAndMissedFrameCanRetry() async throws {
+  _ = NSApplication.shared
+  let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent()
+  let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let suite = "devbar.open.\(UUID())"
+  let defaults = UserDefaults(suiteName: suite)!
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let panel = PanelController(
+    theme: ThemeManager(defaults: defaults), webRoot: root.appending(path: "Web/dist"),
+    defaults: defaults, startClipboardMonitoring: false,
+    screenStateStore: ScreenStateStore(inMemory: true))
+  defer { panel.dismiss() }
+  let host = panel.webHost
+  var stages: [String] = []
+  host.onTiming = { stage, _ in stages.append(stage) }
+  let loaded = host.onDocumentLoaded
+  host.onDocumentLoaded = nil
+  panel.documentRenderTimeout = .milliseconds(300)
+  for title in ["A", "B", "C"] {
+    let file = dir.appending(path: "\(title).md")
+    try Data("# \(title)".utf8).write(to: file)
+    panel.openMarkdown(file, anchor: nil, activateApplication: false)
+    #expect(panel.model.page == .doc)
+    #expect(panel.model.documentLoading)
+  }
+  for _ in 0..<350 where !panel.model.documentLoadFailed {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  try #require(panel.model.documentLoadFailed)
+  #expect(await host.documentText() == "# C")
+  host.onDocumentLoaded = loaded
+  panel.documentRenderTimeout = .seconds(5)
+  panel.model.retryDocumentLoad?()
+  for _ in 0..<250 where panel.model.documentLoading {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(!panel.model.documentLoadFailed && !panel.model.documentLoading)
+  #expect(stages.contains("appReady"))
+  #expect(stages.contains("documentImported"))
+  #expect(stages.contains("documentFirstVisible"))
+  #expect(await host.documentText() == "# C")
+  let visible = try await host.webView.evaluateJavaScript(
+    "!document.querySelector('#doc').hidden && document.querySelector('#doc h1')?.textContent==='C' && getComputedStyle(document.querySelector('#doc .preview')).visibility==='visible'"
+  )
+  #expect(visible as? Bool == true)
+}
