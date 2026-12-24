@@ -257,8 +257,7 @@ private let blackPNG =
   for index in 0..<pdf.pageCount {
     let page = try #require(pdf.page(at: index))
     let size = page.bounds(for: .mediaBox).size
-    #expect(abs(size.width - 595.28) < 0.1)
-    #expect(abs(size.height - 841.89) < 0.1)
+    #expect(size == CGSize(width: 595, height: 842))
     let context = try #require(
       CGContext(
         data: nil, width: 32, height: 48, bitsPerComponent: 8, bytesPerRow: 128,

@@ -8,7 +8,7 @@ import WebKit
   private var printContinuation: CheckedContinuation<Bool, Never>?
 
   static let printCSS = """
-    @page { size: A4 }
+    @page { size: 595pt 842pt }
     @media print {
       html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
       html body .snapshot-root{width:100% !important;margin:0;padding:0 !important;
@@ -48,7 +48,7 @@ import WebKit
     let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).pdf")
     defer { try? FileManager.default.removeItem(at: file) }
     let info = NSPrintInfo(dictionary: [:])
-    info.paperSize = NSSize(width: 595.28, height: 841.89)
+    info.paperSize = NSSize(width: 595, height: 842)
     info.topMargin = 22
     info.bottomMargin = 22
     info.leftMargin = 28
