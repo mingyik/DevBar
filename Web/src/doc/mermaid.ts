@@ -1,3 +1,4 @@
+import { correctChartLabels } from "./chart-labels";
 import { compactOptions } from "./compact-chart";
 import { fitDiagram, prepareDiagram } from "./diagram-fit";
 import type { MermaidConfig } from "mermaid";
@@ -312,6 +313,7 @@ async function generate(source: string, theme: Theme): Promise<string> {
       contrastKind,
       m.mermaidAPI.getConfig().themeVariables,
     );
+  normalized = correctChartLabels(normalized, backgrounds[theme]);
   cache.set(key, normalized);
   return normalized;
 }

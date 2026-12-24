@@ -1,3 +1,4 @@
+import { parseColor, readableInk } from "./diagram-contrast";
 import { createHighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import type { ThemeInput } from "shiki";
@@ -37,6 +38,19 @@ const themeNames: Record<Theme, string> = {
   light: "devbar-yosemite-light",
   dark: "devbar-tomorrow-dark",
 };
+// Keep generated token themes intact. Resolve replacements once per palette.
+function tokenContrast(palette: typeof light) {
+  const paper = parseColor(palette.colors["editor.background"]);
+  const replacements: Record<string, string> = {};
+  if (paper)
+    for (const { settings } of palette.tokenColors) {
+      const ink = parseColor(settings.foreground);
+      const next = ink && readableInk(ink, paper);
+      if (next) replacements[settings.foreground.toLowerCase()] = next;
+    }
+  return replacements;
+}
+const lightReplacements = tokenContrast(light);
 let highlighter: ReturnType<typeof createHighlighterCore> | undefined;
 const codeCache = new BoundedTextCache(128, 8 * 1024 * 1024);
 let warned = false;
@@ -93,6 +107,7 @@ export async function highlightCode(
     const html = renderer.codeToHtml(text, {
       lang,
       theme: themeNames[theme],
+      colorReplacements: theme === "light" ? lightReplacements : undefined,
     });
     codeCache.set(key, html);
     return html;

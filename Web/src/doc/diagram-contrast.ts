@@ -123,3 +123,25 @@ export function partitionPaint(
       };
   }
 }
+
+// Change only the ink when a fill encodes meaning (task status, branch, etc.).
+export function readableInk(
+  ink: Color,
+  background: Color,
+  minimum: 3 | 4.5 = 4.5,
+) {
+  if (!ink.a || contrast(composite(ink, background), background) >= minimum)
+    return;
+  const { hue, saturation, lightness } = toHsl(ink);
+  const towardsLight = luminance(background) < 0.179;
+  const end = towardsLight ? 1 : 0;
+  let low = lightness,
+    high = end;
+  for (let i = 0; i < 8; i++) {
+    const mid = (low + high) / 2;
+    const candidate = fromHsl(hue, saturation, mid);
+    if (contrast(candidate, background) >= minimum + 0.5) high = mid;
+    else low = mid;
+  }
+  return css(fromHsl(hue, saturation, high));
+}

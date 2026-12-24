@@ -1,3 +1,5 @@
+import { parseColor, contrast } from "../src/doc/diagram-contrast";
+import light from "../src/theme/shiki-devbar-light.json";
 import { expect, it } from "vitest";
 import { highlightCode, getHighlighter, languages } from "../src/doc/highlight";
 it("reuses one highlighter", async () =>
@@ -29,4 +31,21 @@ it.each(languages)("supported language %s", async (lang) => {
   expect(await highlightCode("value = 1", lang, "light")).toContain(
     'class="shiki',
   );
+});
+
+it("keeps light Shiki tokens readable against the actual code surface", async () => {
+  const html = await highlightCode(
+    'const fn = (x:number) => x + 1; console.log("OK"); // comment',
+    "ts",
+    "light",
+  );
+  const inks = Array.from(html.matchAll(/style="color:([^;"]+)/g), (m) => m[1]);
+  expect(new Set(inks).size).toBeGreaterThan(3);
+  for (const ink of inks)
+    expect(
+      contrast(
+        parseColor(ink)!,
+        parseColor(light.colors["editor.background"])!,
+      ),
+    ).toBeGreaterThanOrEqual(4.5);
 });

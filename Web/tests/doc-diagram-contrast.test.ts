@@ -4,6 +4,7 @@ import {
   contrast,
   composite,
   partitionPaint,
+  readableInk,
 } from "../src/doc/diagram-contrast";
 
 const color = (s: string) => parseColor(s)!;
@@ -62,4 +63,29 @@ it("lightens dark groups for dark ink and preserves readable light tints", () =>
   expect(mapped.b).toBeGreaterThan(mapped.r);
   expect(contrast(mapped, text)).toBeGreaterThanOrEqual(4.5);
   expect(partitionPaint(color("#eef6ff"), paper, text, 1)).toBeUndefined();
+});
+
+it("leaves readable pairs and invisible paints untouched", () => {
+  expect(readableInk(color("#123456"), color("#eef6ff"))).toBeUndefined();
+  expect(readableInk(color("#12345600"), color("#eef6ff"))).toBeUndefined();
+  expect(readableInk(color("#8493a6"), color("#fff"), 3)).toBeUndefined();
+});
+it.each([
+  ["#ccc", "#eef6ff"],
+  ["#333", "#1e283c"],
+  ["#1f2020", "#1f2020"],
+  ["#fff", "#8686ff"],
+  ["#2c2c2c", "#797d7d"],
+])("adjusts insufficient ink %s on %s", (fg, bg) => {
+  const paper = color(bg);
+  expect(
+    contrast(color(readableInk(color(fg), paper)!), paper),
+  ).toBeGreaterThanOrEqual(4.5);
+});
+it("keeps the hue of weak branch strokes", () => {
+  const paper = color("#fff");
+  const stroke = color(readableInk(color("#dede00"), paper, 3)!);
+  expect(stroke.r).toBe(stroke.g);
+  expect(stroke.b).toBe(0);
+  expect(contrast(stroke, paper)).toBeGreaterThanOrEqual(3);
 });
