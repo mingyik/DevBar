@@ -6,6 +6,13 @@
   padding: 0.1em 0.3em;
   border-radius: var(--radius-inline);
 }
+:root[data-theme="light"] .prose :not(pre) > code {
+  color: color-mix(
+    in srgb,
+    var(--markdown-text-inline-code) 68%,
+    var(--markdown-text-body)
+  );
+}
 .prose > pre {
   overflow-x: auto;
   white-space: pre;

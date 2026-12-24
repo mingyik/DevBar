@@ -13,6 +13,23 @@
 :root[data-theme="dark"] .prose {
   -webkit-font-smoothing: antialiased;
 }
+:root[data-theme="light"] .prose {
+  --prose-heading: color-mix(
+    in srgb,
+    var(--markdown-text-heading) 70%,
+    var(--markdown-text-body)
+  );
+  --prose-link: color-mix(
+    in srgb,
+    var(--markdown-text-link) 79%,
+    var(--markdown-text-body)
+  );
+  --prose-strong: color-mix(
+    in srgb,
+    var(--markdown-text-strong) 70%,
+    var(--markdown-text-body)
+  );
+}
 .prose > :first-child {
   margin-top: 0;
 }
@@ -34,7 +51,7 @@
   margin: 1.25em 0 0.55em;
   line-height: 1.38;
   font-weight: 600;
-  color: var(--markdown-text-heading);
+  color: var(--prose-heading, var(--markdown-text-heading));
 }
 .prose h1 {
   font-size: 1.6em;
@@ -61,7 +78,7 @@
   padding-bottom: 0.35em;
 }
 .prose a {
-  color: var(--markdown-text-link);
+  color: var(--prose-link, var(--markdown-text-link));
   text-decoration: underline;
   text-decoration-thickness: var(--stroke-hairline);
   text-underline-offset: 0.18em;
@@ -85,7 +102,7 @@
   color: var(--markdown-text-body);
 }
 .prose strong {
-  color: var(--markdown-text-strong);
+  color: var(--prose-strong, var(--markdown-text-strong));
   font-weight: 600;
 }
 .prose em {

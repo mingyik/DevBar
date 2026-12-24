@@ -639,6 +639,7 @@ function stylePartitions(
   root: SVGSVGElement,
   colors: Colors,
   baseColor: string,
+  theme: "light" | "dark",
 ) {
   const groups = Array.from(root.querySelectorAll<SVGRectElement>("rect.rect"));
   if (!groups.length) return;
@@ -687,7 +688,7 @@ function stylePartitions(
         ? {
             fill: noteFill,
             ink: noteInk,
-            opacity: Number(NOTE_TONES.dark.fill),
+            opacity: Number(NOTE_TONES[theme].fill),
           }
         : undefined,
     );
@@ -786,7 +787,7 @@ export function styleNativeSequence(
   const colors = readColors(variables, theme);
   const tone = NOTE_TONES[theme];
   const base = readColor(variables, "background", "actorBkg");
-  if (theme === "dark") stylePartitions(root, colors, base);
+  stylePartitions(root, colors, base, theme);
   styleFrames(root, colors);
   styleNativeMessages(root, base);
   for (const line of Array.from(

@@ -48,3 +48,18 @@ it("parses numeric SVG colors without a DOM and skips unsupported paints", () =>
   expect(parseColor("url(#pattern)")).toBeUndefined();
   expect(parseColor("none")).toBeUndefined();
 });
+
+it("lightens dark groups for dark ink and preserves readable light tints", () => {
+  const text = color("#333"),
+    paper = color("#fff"),
+    dark = color("rgb(30,40,60)");
+  const paint = partitionPaint(dark, paper, text, 1, {
+    ink: color("#000"),
+    fill: color("#fff5ad"),
+    opacity: 0.42,
+  })!;
+  const mapped = color(paint.fill);
+  expect(mapped.b).toBeGreaterThan(mapped.r);
+  expect(contrast(mapped, text)).toBeGreaterThanOrEqual(4.5);
+  expect(partitionPaint(color("#eef6ff"), paper, text, 1)).toBeUndefined();
+});

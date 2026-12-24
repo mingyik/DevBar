@@ -74,6 +74,24 @@ function css({ r, g, b, a }: Color) {
   return `rgba(${r},${g},${b},${a})`; // devbar:allow-color
 }
 
+function toHsl(fill: Color) {
+  const { r, g, b } = fill;
+  const hi = Math.max(r, g, b),
+    lo = Math.min(r, g, b),
+    delta = hi - lo;
+  const hue =
+    delta === 0
+      ? 0
+      : 60 *
+        (hi === r
+          ? (g - b) / delta
+          : hi === g
+            ? 2 + (b - r) / delta
+            : 4 + (r - g) / delta);
+  const saturation = delta === 0 ? 0 : delta / Math.min(hi + lo, 510 - hi - lo);
+  return { hue, saturation, lightness: (hi + lo) / 510 };
+}
+
 export function partitionPaint(
   fill: Color,
   base: Color,
@@ -91,22 +109,12 @@ export function partitionPaint(
     );
   }
   if (readable(fill)) return;
-  const { r, g, b, a } = fill;
-  const hi = Math.max(r, g, b),
-    lo = Math.min(r, g, b),
-    delta = hi - lo;
-  const hue =
-    delta === 0
-      ? 0
-      : 60 *
-        (hi === r
-          ? (g - b) / delta
-          : hi === g
-            ? 2 + (b - r) / delta
-            : 4 + (r - g) / delta);
-  const saturation =
-    delta === 0 ? 0 : Math.min(0.23, delta / Math.min(hi + lo, 510 - hi - lo));
-  for (let step = 21; step >= 0; step--) {
+  const { hue, saturation: original } = toHsl(fill);
+  const saturation = Math.min(0.23, original);
+  const a = fill.a;
+  const lightInk = luminance(ink) > 0.179;
+  for (let offset = 0; offset <= 21; offset++) {
+    const step = lightInk ? 21 - offset : 79 + offset;
     const color = fromHsl(hue, saturation, step / 100, a);
     if (readable(color))
       return {

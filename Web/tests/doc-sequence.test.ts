@@ -399,7 +399,7 @@ it("aligns nested parallel and alternative frames spanning the same lanes", () =
   expect(frames[0]).toEqual(frames[1]);
 });
 
-it("only restyles dark native rect partitions, leaving actor and activation fills alone", () => {
+it("only restyles unreadable native rect partitions, leaving actor and activation fills alone", () => {
   const rect = {
     getAttribute: (k: string) => (k === "fill" ? "rgb(235,245,255)" : null),
     style: {
@@ -416,7 +416,7 @@ it("only restyles dark native rect partitions, leaving actor and activation fill
       return selector === "rect.rect" ? [rect] : [];
     },
   } as unknown as SVGSVGElement;
-  styleNativeSequence(root, "light", colors);
+  styleNativeSequence(root, "light", { ...colors, signalTextColor: "#333" });
   expect(rect.style).not.toHaveProperty("fill");
   styleNativeSequence(root, "dark", colors);
   expect(rect.style).toMatchObject({
