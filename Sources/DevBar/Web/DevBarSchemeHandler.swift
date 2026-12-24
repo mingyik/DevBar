@@ -1,10 +1,11 @@
 import Foundation
+import QuartzCore
 import WebKit
 
-final class DevBarSchemeHandler: NSObject, WKURLSchemeHandler {
+@MainActor final class DevBarSchemeHandler: NSObject, WKURLSchemeHandler {
   let root: URL
-  private var stopped: Set<ObjectIdentifier> = []
-  private let lock = NSLock()
+  private var active: Set<ObjectIdentifier> = []
+  var trace: ((String) -> Void)?
 
   init(root: URL) {
     self.root = root
@@ -12,16 +13,23 @@ final class DevBarSchemeHandler: NSObject, WKURLSchemeHandler {
 
   func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
     let id = ObjectIdentifier(task)
+    active.insert(id)
+    defer { active.remove(id) }
+    let started = CACurrentMediaTime()
     guard let url = task.request.url, let file = WebFileMap.file(for: url, root: root) else {
       fail(task, status: 403)
       return
     }
-    guard let data = try? Data(contentsOf: file), FileManager.default.fileExists(atPath: file.path)
+    guard let data = try? Data(contentsOf: file)
     else {
       fail(task, status: 404)
       return
     }
-    if isStopped(id) { return }
+    guard active.contains(id) else { return }
+    let kind = ["js", "html", "css"].contains(file.pathExtension) ? file.pathExtension : "other"
+    trace?(
+      "schemeResourceRead kind=\(kind) bytes=\(data.count) readMs=\((CACurrentMediaTime()-started)*1000)"
+    )
     guard
       let response = HTTPURLResponse(
         url: url,
@@ -39,24 +47,17 @@ final class DevBarSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
     task.didReceive(response)
+    guard active.contains(id) else { return }
     task.didReceive(data)
-    task.didFinish()
+    if active.contains(ObjectIdentifier(task)) { task.didFinish() }
   }
 
   func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
-    lock.lock()
-    stopped.insert(ObjectIdentifier(task))
-    lock.unlock()
-  }
-
-  private func isStopped(_ id: ObjectIdentifier) -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return stopped.contains(id)
+    active.remove(ObjectIdentifier(task))
   }
 
   private func fail(_ task: any WKURLSchemeTask, status: Int) {
-    if isStopped(ObjectIdentifier(task)) { return }
+    guard active.contains(ObjectIdentifier(task)) else { return }
     let url = task.request.url ?? URL(string: "devbar://app/")!
     if let response = HTTPURLResponse(
       url: url, statusCode: status, httpVersion: "HTTP/1.1",
@@ -66,6 +67,6 @@ final class DevBarSchemeHandler: NSObject, WKURLSchemeHandler {
     {
       task.didReceive(response)
     }
-    task.didFinish()
+    if active.contains(ObjectIdentifier(task)) { task.didFinish() }
   }
 }

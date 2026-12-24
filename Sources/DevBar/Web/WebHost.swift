@@ -369,7 +369,22 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     rebuild()
   }
 
+  private var createdAt = CACurrentMediaTime()
+  var onTiming: ((String, Double) -> Void)?
+  private func trace(_ stage: String) {
+    let ms = (CACurrentMediaTime() - createdAt) * 1000
+    logger.notice(
+      "generation=\(self.generation, privacy: .public) \(stage, privacy: .public) elapsedMs=\(ms, privacy: .public)"
+    )
+    onTiming?(stage, ms)
+  }
+
+  func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+    if view === webView { trace("navigationCommit") }
+  }
+
   private func rebuild() {
+    createdAt = CACurrentMediaTime()
     deliveryTask?.cancel()
     deliveryTask = nil
     webViewReleased = false
@@ -377,6 +392,11 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     loading = true
     generation += 1
     let configuration = WKWebViewConfiguration()
+    handler.trace = { [weak self] stage in self?.trace(stage) }
+    configuration.userContentController.addUserScript(
+      WKUserScript(
+        source: "performance.mark('documentStart')", injectionTime: .atDocumentStart,
+        forMainFrameOnly: true))
     configuration.setURLSchemeHandler(handler, forURLScheme: "devbar")
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -409,6 +429,8 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       view.isInspectable = false
     #endif
     webView = view
+    trace("webViewCreate")
+    trace("navigationStart")
     view.load(URLRequest(url: URL(string: "devbar://app/index.html")!))
     logger.notice("webViewLoad generation=\(self.generation, privacy: .public)")
   }
@@ -417,6 +439,10 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
     let payload = envelope.payload
     switch envelope.type {
     case "app.ready":
+      for key in ["documentStart", "entryModuleStart", "pageShellCreated", "stateLoad"] {
+        if case .number(let time) = payload[key] { trace("\(key) webMs=\(time)") }
+      }
+      trace("appReady")
       ready = true
       let reply = readyPayload()
       flushPending()
@@ -576,6 +602,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       }
       return "{}"
     case "doc.loaded":
+      trace("documentImported")
       onDocumentLoaded?(payload["documentId"]?.stringValue)
       return "{}"
     case "state.save":
@@ -587,6 +614,7 @@ final class WebHost: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDele
       }
       return #"{"ok":true}"#
     case "state.load":
+      trace("stateLoadStart")
       let screen = payload["screen"]?.stringValue ?? ""
       if let saved = await store.load(screen: screen) {
         if screen == "doc", deferredPreviewPending == true {

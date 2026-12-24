@@ -224,6 +224,9 @@ if (typeof document !== "undefined") {
   void start();
 }
 async function start(): Promise<void> {
+  const entryModuleStart = performance.now();
+  let pageShellCreated = 0;
+  let stateLoad = 0;
   installReadOnlyScrollbars(document);
   for (const [page, id] of [
     ["json", "tools"],
@@ -232,13 +235,17 @@ async function start(): Promise<void> {
   ] as const) {
     const root = document.getElementById(id);
     if (!root) throw new Error(`missing ${id}`);
+    const startShell = performance.now();
     const shell = new PageShell(root, page);
     shell.onStateChange = scheduleSave;
     if (page === "json") json = new JsonPage(shell);
     if (page === "qr") qr = new QRPage(shell);
     if (page === "doc") doc = new DocPage(shell);
     pages.set(page, shell);
+    pageShellCreated += performance.now() - startShell;
+    const startLoad = performance.now();
     const reply = await post("state.load", { screen: page });
+    stateLoad += performance.now() - startLoad;
     if (reply.state && typeof reply.state === "object")
       if (page === "json")
         await json.restore(reply.state as Partial<PageState>);
@@ -250,7 +257,14 @@ async function start(): Promise<void> {
       }
   }
   window.__devbar = bridge;
-  const reply = await post("app.ready", { version: "1" });
+  const reply = await post("app.ready", {
+    version: "1",
+    documentStart:
+      performance.getEntriesByName("documentStart")[0]?.startTime ?? 0,
+    entryModuleStart,
+    pageShellCreated,
+    stateLoad,
+  });
   document.documentElement.dataset.theme =
     reply.theme === "dark" ? "dark" : "light";
   if (reply.settings && typeof reply.settings === "object") {
